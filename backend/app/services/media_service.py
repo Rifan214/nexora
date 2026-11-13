@@ -107,6 +107,7 @@ from app.utils.platforms import (
     is_reddit_media_url,
     is_x_status_url,
     normalize_media_url,
+    normalize_x_url,
 )
 from app.utils.storage import build_download_outtmpl, find_downloaded_file, get_temp_storage_dir
 from app.utils.validators import validate_http_url
@@ -2493,14 +2494,15 @@ class MediaService:
         normalized_url = validate_http_url(url)
         platform = detect_platform_from_url(normalized_url)
         if platform == "twitter":
-            if not is_x_status_url(normalized_url):
+            canonical_x = normalize_x_url(normalized_url)
+            if canonical_x is None:
                 raise APIError(
                     code="INVALID_X_URL",
                     message="Invalid X post URL",
                     details="Use a public X post URL in the form x.com/<user>/status/<id>.",
                     status_code=422,
                 )
-            return normalize_media_url(normalized_url)
+            return canonical_x
 
         if platform == "instagram":
             if not is_instagram_media_url(normalized_url):

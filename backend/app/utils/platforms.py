@@ -4,8 +4,22 @@ import re
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 
-_X_HOSTNAMES = frozenset({"x.com", "www.x.com", "twitter.com", "www.twitter.com"})
-_X_STATUS_PATH = re.compile(r"^/[A-Za-z0-9_]+/status/[0-9]+/?$")
+_X_HOSTNAMES = frozenset(
+    {
+        "x.com",
+        "www.x.com",
+        "twitter.com",
+        "www.twitter.com",
+        "mobile.twitter.com",
+        "m.twitter.com",
+        "mobile.x.com",
+        "m.x.com",
+    }
+)
+_X_STATUS_PATH_PATTERN = re.compile(
+    r"^/(?P<user>[A-Za-z0-9_]+)/(?i:status)/(?P<id>[0-9]+)(?:/(?i:video)/(?P<video_index>[0-9]+))?/?$"
+)
+_X_STATUS_PATH = _X_STATUS_PATH_PATTERN
 _INSTAGRAM_HOSTNAMES = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
 _INSTAGRAM_MEDIA_PATH = re.compile(r"^(?:/[A-Za-z0-9_.]+)?/(?:p|tv|reels?)/[A-Za-z0-9_-]+/?$")
 _FACEBOOK_HOSTNAMES = frozenset({"facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "l.facebook.com", "fb.watch"})
@@ -142,11 +156,62 @@ def detect_platform_from_url(url: str) -> str:
     return "unknown"
 
 
+def normalize_x_url(url: str) -> str | None:
+    """Normalize supported X/Twitter post URLs into canonical form: https://x.com/<user>/status/<id>.
+
+    Validates that:
+    - Scheme is HTTP or HTTPS
+    - Hostname is an exact match for supported X/Twitter domains
+    - Port (if present) is standard (80 or 443)
+    - Path matches a status post route: /<user>/status/<id> with optional /video/<index> suffix
+    - Username is non-empty and contains only valid characters [A-Za-z0-9_]
+    - Status ID is numeric and positive
+    - Any video index is numeric and positive
+    - Query parameters, fragments, trailing slashes, and media suffixes are stripped
+
+    Returns the canonical URL string if valid, or None if the URL does not represent
+    a supported X/Twitter status post.
+    """
+    if not isinstance(url, str):
+        return None
+    trimmed = url.strip()
+    if not trimmed:
+        return None
+    try:
+        parsed = urlsplit(trimmed)
+    except Exception:
+        return None
+
+    scheme = (parsed.scheme or "").casefold()
+    if scheme not in {"http", "https"}:
+        return None
+
+    hostname = (parsed.hostname or "").casefold()
+    if hostname not in _X_HOSTNAMES:
+        return None
+
+    if parsed.port not in (None, 80, 443):
+        return None
+
+    match = _X_STATUS_PATH_PATTERN.fullmatch(parsed.path)
+    if match is None:
+        return None
+
+    user = match.group("user")
+    status_id = match.group("id")
+    if not status_id.isdigit() or int(status_id) <= 0:
+        return None
+
+    video_index = match.group("video_index")
+    if video_index is not None and (not video_index.isdigit() or int(video_index) <= 0):
+        return None
+
+    return urlunsplit(("https", "x.com", f"/{user}/status/{status_id}", "", ""))
+
+
 def is_x_status_url(url: str) -> bool:
     """Return whether a URL addresses a public X/Twitter status post."""
-    parsed = urlsplit(url)
-    hostname = (parsed.hostname or "").casefold()
-    return hostname in _X_HOSTNAMES and _X_STATUS_PATH.fullmatch(parsed.path) is not None
+    return normalize_x_url(url) is not None
 
 
 def is_instagram_media_url(url: str) -> bool:
@@ -248,8 +313,9 @@ def normalize_media_url(url: str) -> str:
     hostname = (parsed.hostname or "").casefold()
 
     if hostname in _X_HOSTNAMES:
-        # X and Twitter status URLs identify the same post. A single canonical host
-        # prevents duplicate cache entries and lets retries use the proven source.
+        canonical_x = normalize_x_url(url)
+        if canonical_x is not None:
+            return canonical_x
         return urlunsplit((parsed.scheme.casefold(), "x.com", parsed.path, parsed.query, ""))
 
     if hostname in _INSTAGRAM_HOSTNAMES or hostname.endswith(".instagram.com"):
