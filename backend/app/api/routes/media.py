@@ -32,7 +32,7 @@ from app.services.x_user_session_store import (
     EphemeralXUserSessionStore,
     _is_safe_session_id,
 )
-from app.utils.platforms import detect_platform_from_url
+from app.utils.platforms import detect_platform_from_url, normalize_media_url
 
 router = APIRouter(prefix="/media", tags=["media"])
 logger = logging.getLogger(__name__)
@@ -229,7 +229,8 @@ def media_info(
     instagram_store: EphemeralInstagramUserSessionStore = Depends(get_instagram_user_session_store),
 ) -> APIResponse[MediaMetadata]:
     logger.info("Incoming media info request url=%s", request.url)
-    platform = detect_platform_from_url(request.url)
+    normalized_url = normalize_media_url(request.url)
+    platform = detect_platform_from_url(normalized_url)
     if platform == "twitter":
         auth_source, auth_session_id = _resolve_x_session_context(x_session_id, x_store)
     elif platform == "tiktok":
@@ -241,12 +242,12 @@ def media_info(
 
     if auth_session_id:
         metadata = media_service.get_metadata(
-            request.url,
+            normalized_url,
             auth_source=auth_source,
             auth_session_id=auth_session_id,
         )
     else:
-        metadata = media_service.get_metadata(request.url)
+        metadata = media_service.get_metadata(normalized_url)
     return APIResponse.ok(data=metadata)
 
 
@@ -299,7 +300,8 @@ def media_download(
         request.quality_height,
         request.format_id is not None,
     )
-    platform = detect_platform_from_url(request.url)
+    normalized_url = normalize_media_url(request.url)
+    platform = detect_platform_from_url(normalized_url)
     if platform == "twitter":
         auth_source, auth_session_id = _resolve_x_session_context(x_session_id, x_store)
     elif platform == "tiktok":
@@ -309,12 +311,18 @@ def media_download(
     else:
         auth_source, auth_session_id = "guest", None
 
+    request_to_submit = (
+        request.model_copy(update={"url": normalized_url})
+        if request.url != normalized_url
+        else request
+    )
+
     if auth_session_id:
         job = media_service.create_download_job(
-            request,
+            request_to_submit,
             auth_source=auth_source,
             auth_session_id=auth_session_id,
         )
     else:
-        job = media_service.create_download_job(request)
+        job = media_service.create_download_job(request_to_submit)
     return APIResponse.ok(data=JobCreateResponse(job_id=job.job_id))
