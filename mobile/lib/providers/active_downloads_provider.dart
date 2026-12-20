@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -123,6 +124,11 @@ class ActiveDownloadsController extends Notifier<List<TrackedDownload>> {
         status: 'cancelled',
         error: null,
         progress: 0,
+        stage: null,
+        downloadedBytes: null,
+        totalBytes: null,
+        speedBps: null,
+        etaSeconds: null,
         fileDownloadLoading: false,
         fileDownloadProgress: 0,
         fileDownloadError: null,
@@ -407,6 +413,11 @@ class ActiveDownloadsController extends Notifier<List<TrackedDownload>> {
         progress: update.isCompleted ? 100 : update.progress,
         downloadUrl: update.downloadUrl,
         error: update.isFailed ? update.error ?? 'Download failed.' : null,
+        stage: update.isTerminal ? null : update.stage,
+        downloadedBytes: update.isTerminal ? null : update.downloadedBytes,
+        totalBytes: update.isTerminal ? null : update.totalBytes,
+        speedBps: update.isTerminal ? null : update.speedBps,
+        etaSeconds: update.isTerminal ? null : update.etaSeconds,
       ),
     );
 
@@ -617,6 +628,18 @@ class ActiveDownloadsController extends Notifier<List<TrackedDownload>> {
     final createdAt = DateTime.now();
     final title = download.metadata.title.trim();
     final thumbnailUrl = download.metadata.thumbnailUrl?.trim();
+    final uploader = download.metadata.uploader?.trim();
+    final platform = download.metadata.platform.trim();
+    final sourceUrl = download.metadata.webpageUrl.trim();
+    int? fileSizeBytes;
+    try {
+      final length = await File(savedFile.savedPath).length();
+      if (length > 0) {
+        fileSizeBytes = length;
+      }
+    } catch (_) {}
+    fileSizeBytes ??= download.selectedVideoQuality?.estimatedFilesize;
+
     final item = DownloadHistoryItem(
       id: '${createdAt.microsecondsSinceEpoch}-${savedFile.savedPath.hashCode}',
       title: title.isEmpty ? savedFile.filename : title,
@@ -627,6 +650,10 @@ class ActiveDownloadsController extends Notifier<List<TrackedDownload>> {
       localFilePath: savedFile.savedPath,
       createdAt: createdAt,
       durationSeconds: download.metadata.durationSeconds,
+      platform: platform.isEmpty ? null : platform,
+      uploader: uploader == null || uploader.isEmpty ? null : uploader,
+      sourceUrl: sourceUrl.isEmpty ? null : sourceUrl,
+      fileSizeBytes: fileSizeBytes,
     );
 
     try {

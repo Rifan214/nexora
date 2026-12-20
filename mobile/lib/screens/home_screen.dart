@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
+import '../utils/platform_display.dart';
 import '../models/media_download_type.dart';
 import '../models/media_metadata.dart';
 import '../models/media_state.dart';
@@ -20,11 +22,15 @@ import '../widgets/download_progress_status.dart';
 import '../widgets/batch_import_sheet.dart';
 import '../widgets/downloads_content.dart';
 import '../widgets/history_content.dart';
+import '../widgets/media_card_parts.dart';
 import '../widgets/media_format_chip.dart';
 import '../widgets/nexora_brand.dart';
+import '../widgets/nexora_button.dart';
 import '../widgets/nexora_floating_notification.dart';
 import '../widgets/nexora_navigation_bar.dart';
 import '../widgets/nexora_state_panel.dart';
+import '../widgets/platform_brand_icon.dart';
+import '../widgets/platform_cookie_import_dialog.dart';
 import '../widgets/settings_content.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -79,6 +85,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final mediaState = ref.watch(mediaProvider);
     final activeDownloads = ref.watch(activeDownloadsProvider);
+    final activeDownloadCount =
+        activeDownloads.where((download) => download.isActive).length;
     final hasMediaUrl = _urlController.text.trim().isNotEmpty;
     final isMediaBusy = _isMediaBusy(mediaState);
     final canRequestMetadata = hasMediaUrl && !isMediaBusy;
@@ -97,15 +105,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           onClearFailed: downloadsController.clearFailedDownloads,
           onRetryFailedDownload: _retryFailedDownload,
         ),
+        activeDownloadCount: activeDownloadCount,
       );
     }
 
     if (_selectedDestinationIndex == NexoraNavigationBar.historyIndex) {
-      return _buildScaffold(const HistoryContent());
+      return _buildScaffold(
+        const HistoryContent(),
+        activeDownloadCount: activeDownloadCount,
+      );
     }
 
     if (_selectedDestinationIndex == NexoraNavigationBar.settingsIndex) {
-      return _buildScaffold(const SettingsContent());
+      return _buildScaffold(
+        const SettingsContent(),
+        activeDownloadCount: activeDownloadCount,
+      );
     }
 
     if (mediaState is! MediaSuccess) {
@@ -114,6 +129,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           urlController: _urlController,
           isInputEnabled: !isMediaBusy,
           canAnalyze: canRequestMetadata,
+          showClearAction: hasMediaUrl,
+          onClearUrl: _clearUrl,
           onPaste: _pasteUrl,
           onAnalyze: () => _getMetadata(canRequestMetadata),
           onBatchImport: _showBatchImport,
@@ -121,8 +138,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           onOpenServerSettings: _openServerSettings,
           statusContent: mediaState is MediaIdle
               ? null
-              : _MediaStatus(mediaState: mediaState),
+              : _MediaStatus(
+                  mediaState: mediaState,
+                  onRetryAfterAuth: () => _getMetadata(true),
+                ),
         ),
+        activeDownloadCount: activeDownloadCount,
       );
     }
 
@@ -138,12 +159,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         onBatchImport: _showBatchImport,
         onOpenDownloadPreferences: _openDownloadPreferences,
         onOpenServerSettings: _openServerSettings,
-        metadataContent: _MediaStatus(mediaState: mediaState),
+        metadataContent: _MediaStatus(
+          mediaState: mediaState,
+          onRetryAfterAuth: () => _getMetadata(true),
+        ),
       ),
+      activeDownloadCount: activeDownloadCount,
     );
   }
 
-  Widget _buildScaffold(Widget body) {
+  Widget _buildScaffold(Widget body, {int activeDownloadCount = 0}) {
     return Scaffold(
       body: SafeArea(
         child: AnimatedSwitcher(
@@ -159,6 +184,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       bottomNavigationBar: NexoraNavigationBar(
         selectedIndex: _selectedDestinationIndex,
         onDestinationSelected: _onDestinationSelected,
+        activeDownloadCount: activeDownloadCount,
       ),
     );
   }
@@ -386,6 +412,8 @@ class _HomeReadyContent extends StatelessWidget {
     required this.urlController,
     required this.isInputEnabled,
     required this.canAnalyze,
+    required this.showClearAction,
+    required this.onClearUrl,
     required this.onPaste,
     required this.onAnalyze,
     required this.onBatchImport,
@@ -397,6 +425,8 @@ class _HomeReadyContent extends StatelessWidget {
   final TextEditingController urlController;
   final bool isInputEnabled;
   final bool canAnalyze;
+  final bool showClearAction;
+  final VoidCallback onClearUrl;
   final Future<void> Function() onPaste;
   final VoidCallback onAnalyze;
   final VoidCallback onBatchImport;
@@ -408,135 +438,153 @@ class _HomeReadyContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final detectedPlatform = detectDisplayPlatformFromUrl(urlController.text);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isCompact = constraints.maxHeight < 760;
-        final heroTopSpacing =
-            isCompact ? AppSpacing.heroTopCompact : AppSpacing.heroTop;
-        final panelTopSpacing =
-            isCompact ? AppSpacing.panelTopCompact : AppSpacing.panelTop;
-
-        return SingleChildScrollView(
-          padding: AppSpacing.pageHorizontal,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppSizes.contentMaxWidth,
+    return SingleChildScrollView(
+      padding: AppSpacing.pageHorizontal,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: AppSizes.contentMaxWidth,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: AppSpacing.md),
+              _HomeHeader(
+                onOpenDownloadPreferences: onOpenDownloadPreferences,
+                onOpenServerSettings: onOpenServerSettings,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const SizedBox(height: AppSpacing.md),
-                  _HomeHeader(
-                    onOpenDownloadPreferences: onOpenDownloadPreferences,
-                    onOpenServerSettings: onOpenServerSettings,
-                  ),
-                  SizedBox(height: heroTopSpacing),
-                  Column(
+              const SizedBox(height: AppSpacing.md),
+              Card(
+                shape: const RoundedRectangleBorder(
+                  borderRadius: AppRadii.actionPanel,
+                ),
+                child: Padding(
+                  padding: AppSpacing.actionPanel,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Card(
-                        child: SizedBox.square(
-                          dimension: AppSizes.heroIconContainer,
-                          child: Icon(
-                            Icons.bolt_rounded,
-                            color: colorScheme.primary,
-                            size: AppSizes.heroIcon,
-                            semanticLabel: 'Ready to fetch media',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.xl),
-                      Text(
-                        'Ready to fetch.',
-                        style: textTheme.headlineLarge,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 280),
-                        child: Text(
-                          'Paste a supported URL to begin downloading high-quality media.',
-                          style: textTheme.bodyLarge?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: panelTopSpacing),
-                  Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: AppSizes.actionPanelMaxWidth,
-                      ),
-                      child: Card(
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: AppRadii.actionPanel,
-                        ),
-                        child: Padding(
-                          padding: AppSpacing.actionPanel,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                      TextField(
+                        controller: urlController,
+                        enabled: isInputEnabled,
+                        keyboardType: TextInputType.url,
+                        textInputAction: TextInputAction.search,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        onSubmitted: (_) {
+                          if (canAnalyze) {
+                            onAnalyze();
+                          }
+                        },
+                        decoration: InputDecoration(
+                          hintText: 'Paste media URL here...',
+                          prefixIcon: const Icon(Icons.link_rounded),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              TextField(
-                                controller: urlController,
-                                enabled: isInputEnabled,
-                                keyboardType: TextInputType.url,
-                                textInputAction: TextInputAction.search,
-                                autocorrect: false,
-                                enableSuggestions: false,
-                                onSubmitted: (_) {
-                                  if (canAnalyze) {
-                                    onAnalyze();
-                                  }
-                                },
-                                decoration: InputDecoration(
-                                  hintText: 'Paste media URL here...',
-                                  prefixIcon: const Icon(Icons.link_rounded),
-                                  suffixIcon: IconButton(
-                                    tooltip: 'Paste from clipboard',
-                                    onPressed: isInputEnabled
-                                        ? () {
-                                            onPaste();
-                                          }
-                                        : null,
-                                    icon:
-                                        const Icon(Icons.content_paste_rounded),
-                                  ),
+                              IconButton(
+                                tooltip: 'Paste from clipboard',
+                                onPressed: isInputEnabled
+                                    ? () {
+                                        onPaste();
+                                      }
+                                    : null,
+                                icon: const Icon(
+                                    Icons.content_paste_rounded),
+                              ),
+                              if (showClearAction)
+                                IconButton(
+                                  tooltip: 'Clear URL',
+                                  onPressed: isInputEnabled
+                                      ? onClearUrl
+                                      : null,
+                                  icon: const Icon(Icons.close_rounded),
                                 ),
-                              ),
-                              const SizedBox(height: AppSpacing.md),
-                              FilledButton.icon(
-                                onPressed: canAnalyze ? onAnalyze : null,
-                                icon: const Icon(Icons.download_rounded),
-                                label: const Text('Analyze'),
-                              ),
-                              const SizedBox(height: AppSpacing.sm),
-                              OutlinedButton.icon(
-                                onPressed:
-                                    isInputEnabled ? onBatchImport : null,
-                                icon: const Icon(Icons.playlist_add_rounded),
-                                label: const Text('Batch Import'),
-                              ),
                             ],
                           ),
                         ),
                       ),
+                      if (detectedPlatform != null) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: MediaBadge(
+                            label: detectedPlatform,
+                            tone: MediaBadgeTone.success,
+                            icon: Icons.check_circle_outline_rounded,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: AppSpacing.sm),
+                      NexoraButton(
+                        label: 'Analyze',
+                        icon: Icons.download_rounded,
+                        size: NexoraButtonSize.lg,
+                        variant: NexoraButtonVariant.primary,
+                        onPressed: canAnalyze ? onAnalyze : null,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      NexoraButton(
+                        label: 'Batch Import',
+                        icon: Icons.playlist_add_rounded,
+                        size: NexoraButtonSize.md,
+                        variant: NexoraButtonVariant.outline,
+                        onPressed: isInputEnabled ? onBatchImport : null,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (statusContent != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                statusContent!,
+              ] else ...[
+                const SizedBox(height: AppSpacing.md),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Supported Platforms (${kSupportedPlatformIds.length})',
+                                style: textTheme.labelMedium?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              'Hold icon for name',
+                              style: textTheme.labelSmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Wrap(
+                          spacing: AppSpacing.xs,
+                          runSpacing: AppSpacing.xs,
+                          children: [
+                            for (final id in kSupportedPlatformIds)
+                              _SupportedPlatformIconTile(platformId: id),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                  if (statusContent != null) ...[
-                    const SizedBox(height: AppSpacing.xl),
-                    statusContent!,
-                  ],
-                  const SizedBox(height: AppSpacing.xl),
-                ],
-              ),
-            ),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.xl),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -544,6 +592,45 @@ class _HomeReadyContent extends StatelessWidget {
 enum _HomeOverflowAction {
   downloadPreferences,
   serverSettings,
+}
+
+class _SupportedPlatformIconTile extends StatelessWidget {
+  const _SupportedPlatformIconTile({required this.platformId});
+
+  final String platformId;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final semantic = NexoraSemanticColors.of(context);
+    final label = formatPlatformDisplayName(platformId);
+
+    return Semantics(
+      label: label,
+      child: Tooltip(
+        message: label,
+        triggerMode: TooltipTriggerMode.longPress,
+        showDuration: const Duration(seconds: 2),
+        preferBelow: false,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainer,
+            borderRadius: AppRadii.navIndicator,
+            border: Border.all(color: semantic.hairlineBorder, width: 1),
+          ),
+          child: Center(
+            child: PlatformBrandIcon(
+              platform: platformId,
+              size: 20,
+              color: colorScheme.onSurface,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _HomeHeader extends StatelessWidget {
@@ -697,9 +784,13 @@ class _MetadataLoadedContent extends StatelessWidget {
 }
 
 class _MediaStatus extends ConsumerWidget {
-  const _MediaStatus({required this.mediaState});
+  const _MediaStatus({
+    required this.mediaState,
+    this.onRetryAfterAuth,
+  });
 
   final MediaState mediaState;
+  final VoidCallback? onRetryAfterAuth;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -782,10 +873,65 @@ class _MediaStatus extends ConsumerWidget {
         );
       },
       error: (state) {
-        return _StatusMessage(
-          title: 'Metadata Error',
+        final failure = ref.watch(mediaFailureProvider);
+        final recovery =
+            failure?.recoveryHint ?? ref.watch(mediaAuthRecoveryProvider);
+
+        final isWarning = failure?.isWarning ?? (recovery != null);
+        final title = failure?.title ??
+            (recovery != null
+                ? (recovery.isExpired
+                    ? 'Session Expired'
+                    : 'Authentication Required')
+                : 'Metadata Error');
+        final categoryTag = failure != null
+            ? '${isWarning ? 'WARNING' : 'ERROR'} \u2022 ${failure.category.toUpperCase()}'
+            : null;
+        final showSessionChip = failure != null &&
+            failure.authenticated &&
+            !isWarning &&
+            failure.platform != null;
+        final sessionChip = showSessionChip
+            ? MediaBadge(
+                label:
+                    '${formatPlatformDisplayName(failure.platform!)} Session Active',
+                tone: MediaBadgeTone.success,
+                icon: Icons.check_circle_rounded,
+              )
+            : null;
+
+        Widget? actionWidget;
+        if (recovery != null) {
+          final platformLabel = formatPlatformDisplayName(recovery.platform);
+          final actionLabel = recovery.isExpired
+              ? 'Reconnect $platformLabel Session'
+              : 'Import $platformLabel Session';
+          actionWidget = NexoraButton(
+            label: actionLabel,
+            size: NexoraButtonSize.md,
+            variant: NexoraButtonVariant.warning,
+            icon: recovery.isExpired
+                ? Icons.refresh_rounded
+                : Icons.key_rounded,
+            onPressed: () async {
+              final ok = await showPlatformCookieImportDialog(
+                context,
+                recovery.platform,
+              );
+              if (ok == true) {
+                onRetryAfterAuth?.call();
+              }
+            },
+          );
+        }
+
+        return NexoraStatePanel(
+          title: title,
           message: state.message,
-          tone: NexoraStateTone.error,
+          tone: isWarning ? NexoraStateTone.warning : NexoraStateTone.error,
+          categoryTag: categoryTag,
+          statusChip: sessionChip,
+          action: actionWidget,
         );
       },
     );
@@ -903,35 +1049,13 @@ class _MetadataSummary extends StatelessWidget {
           onAudioOptionSelected: onAudioOptionSelected,
         ),
         const SizedBox(height: AppSpacing.xxl),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton(
-            onPressed: isStartDownloadDisabled ? null : onStartDownloadPressed,
-            child: downloadLoading
-                ? Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: AppSpacing.lg,
-                        height: AppSpacing.lg,
-                        child: CircularProgressIndicator(
-                          color: Theme.of(context).colorScheme.onPrimary,
-                          strokeWidth: 2,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      const Text('Starting Download'),
-                    ],
-                  )
-                : const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.download_rounded),
-                      SizedBox(width: AppSpacing.xs),
-                      Text('Start Download'),
-                    ],
-                  ),
-          ),
+        NexoraButton(
+          label: downloadLoading ? 'Starting Download' : 'Start Download',
+          icon: Icons.download_rounded,
+          size: NexoraButtonSize.lg,
+          variant: NexoraButtonVariant.primary,
+          isLoading: downloadLoading,
+          onPressed: isStartDownloadDisabled ? null : onStartDownloadPressed,
         ),
         if (hasCreatedJob) ...[
           const SizedBox(height: AppSpacing.xl),
@@ -1048,7 +1172,7 @@ class _MetadataPreviewCard extends StatelessWidget {
                     const SizedBox(width: AppSpacing.xs),
                     Expanded(
                       child: Text(
-                        '${_metadataFallback(metadata.uploader)}  \u2022  ${metadata.platform}',
+                        '${_metadataFallback(metadata.uploader)}  \u2022  ${formatPlatformDisplayName(metadata.platform)}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: textTheme.bodyMedium?.copyWith(
@@ -1342,10 +1466,13 @@ class _CompletedDownloadSection extends StatelessWidget {
             tone: NexoraStateTone.success,
           ),
           const SizedBox(height: AppSpacing.sm),
-          OutlinedButton.icon(
+          NexoraButton(
+            label: fileOpenLoading ? 'Opening...' : 'Open File',
+            icon: Icons.open_in_new_rounded,
+            size: NexoraButtonSize.md,
+            variant: NexoraButtonVariant.outline,
+            isLoading: fileOpenLoading,
             onPressed: fileOpenLoading ? null : onOpenFilePressed,
-            icon: const Icon(Icons.open_in_new_rounded),
-            label: Text(fileOpenLoading ? 'Opening...' : 'Open File'),
           ),
         ],
         if (hasFileDownloadError) ...[
@@ -1538,9 +1665,7 @@ class _VideoQualitySelectionList extends StatelessWidget {
             for (final quality in qualities)
               MediaFormatChip(
                 primaryLabel: quality.label,
-                secondaryLabel: formatEstimatedFilesize(
-                  quality.estimatedFilesize,
-                ),
+                secondaryLabel: null,
                 isSelected: selectedVideoQuality?.height == quality.height,
                 enabled: enabled,
                 onSelected: () => onVideoQualitySelected(quality),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
 import '../models/media_download_type.dart';
 import '../models/media_metadata.dart';
@@ -8,6 +9,7 @@ enum MediaBadgeTone {
   primary,
   neutral,
   success,
+  warning,
   error,
 }
 
@@ -17,54 +19,82 @@ class NexoraMediaThumbnail extends StatelessWidget {
     required this.metadata,
     required this.mediaType,
     this.aspectRatio = 1.7777777777777777,
+    this.compact = false,
   });
 
   final MediaMetadata metadata;
   final MediaDownloadType? mediaType;
   final double aspectRatio;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final semantic = NexoraSemanticColors.of(context);
     final thumbnailUrl = metadata.thumbnailUrl?.trim();
     final isAudio = mediaType == MediaDownloadType.audio;
 
-    return ClipRRect(
-      borderRadius: AppRadii.input,
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: compact ? AppRadii.thumbnail : AppRadii.input,
+        border: Border.all(color: semantic.hairlineBorder, width: 1),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: AspectRatio(
-        aspectRatio: aspectRatio,
+        aspectRatio: compact ? 84 / 60 : aspectRatio,
         child: Stack(
           fit: StackFit.expand,
           children: [
             if (thumbnailUrl == null || thumbnailUrl.isEmpty)
-              _MediaThumbnailPlaceholder(isAudio: isAudio)
+              _MediaThumbnailPlaceholder(isAudio: isAudio, compact: compact)
             else
               Image.network(
                 thumbnailUrl,
                 fit: BoxFit.cover,
                 semanticLabel: metadata.title,
                 errorBuilder: (_, __, ___) {
-                  return _MediaThumbnailPlaceholder(isAudio: isAudio);
+                  return _MediaThumbnailPlaceholder(
+                    isAudio: isAudio,
+                    compact: compact,
+                  );
                 },
+              ),
+            if (compact)
+              Center(
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(115),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    isAudio ? Icons.audiotrack_rounded : Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 15,
+                  ),
+                ),
               ),
             if (metadata.durationSeconds != null)
               Positioned(
-                right: AppSpacing.sm,
-                bottom: AppSpacing.sm,
+                right: compact ? 4 : AppSpacing.sm,
+                bottom: compact ? 4 : AppSpacing.sm,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: AppSpacing.xxs,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 5 : AppSpacing.xs,
+                    vertical: compact ? 1 : AppSpacing.xxs,
                   ),
                   decoration: BoxDecoration(
-                    color: colorScheme.inverseSurface.withAlpha(224),
+                    color: Colors.black.withAlpha(200),
                     borderRadius: AppRadii.duration,
                   ),
                   child: Text(
                     _formatMediaDuration(metadata.durationSeconds!),
-                    style: textTheme.labelMedium?.copyWith(
-                      color: colorScheme.onInverseSurface,
+                    style: (compact ? textTheme.labelSmall : textTheme.labelMedium)
+                        ?.copyWith(
+                      color: Colors.white,
+                      fontSize: compact ? 9 : null,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
@@ -92,7 +122,8 @@ class MediaBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final foregroundColor = _foregroundColor(colorScheme);
+    final semantic = NexoraSemanticColors.of(context);
+    final foregroundColor = _foregroundColor(colorScheme, semantic);
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -100,7 +131,7 @@ class MediaBadge extends StatelessWidget {
         vertical: AppSpacing.xs,
       ),
       decoration: BoxDecoration(
-        color: _backgroundColor(colorScheme),
+        color: _backgroundColor(colorScheme, semantic),
         borderRadius: AppRadii.badge,
       ),
       child: Row(
@@ -122,27 +153,37 @@ class MediaBadge extends StatelessWidget {
     );
   }
 
-  Color _backgroundColor(ColorScheme colorScheme) {
+  Color _backgroundColor(
+    ColorScheme colorScheme,
+    NexoraSemanticColors semantic,
+  ) {
     switch (tone) {
       case MediaBadgeTone.primary:
-        return colorScheme.secondaryContainer;
+        return colorScheme.primaryContainer;
       case MediaBadgeTone.neutral:
         return colorScheme.surfaceContainerHigh;
       case MediaBadgeTone.success:
-        return colorScheme.tertiaryContainer;
+        return semantic.successContainer;
+      case MediaBadgeTone.warning:
+        return semantic.warningContainer;
       case MediaBadgeTone.error:
         return colorScheme.errorContainer;
     }
   }
 
-  Color _foregroundColor(ColorScheme colorScheme) {
+  Color _foregroundColor(
+    ColorScheme colorScheme,
+    NexoraSemanticColors semantic,
+  ) {
     switch (tone) {
       case MediaBadgeTone.primary:
-        return colorScheme.onSecondaryContainer;
+        return colorScheme.onPrimaryContainer;
       case MediaBadgeTone.neutral:
         return colorScheme.onSurfaceVariant;
       case MediaBadgeTone.success:
-        return colorScheme.onTertiaryContainer;
+        return semantic.onSuccessContainer;
+      case MediaBadgeTone.warning:
+        return semantic.warningTitle;
       case MediaBadgeTone.error:
         return colorScheme.onErrorContainer;
     }
@@ -150,9 +191,13 @@ class MediaBadge extends StatelessWidget {
 }
 
 class _MediaThumbnailPlaceholder extends StatelessWidget {
-  const _MediaThumbnailPlaceholder({required this.isAudio});
+  const _MediaThumbnailPlaceholder({
+    required this.isAudio,
+    this.compact = false,
+  });
 
   final bool isAudio;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -160,15 +205,17 @@ class _MediaThumbnailPlaceholder extends StatelessWidget {
 
     return ColoredBox(
       color: colorScheme.surfaceContainerHigh,
-      child: Center(
-        child: Icon(
-          isAudio
-              ? Icons.audio_file_outlined
-              : Icons.image_not_supported_outlined,
-          color: colorScheme.onSurfaceVariant,
-          size: AppSizes.mediaPlaceholderIcon,
-        ),
-      ),
+      child: compact
+          ? const SizedBox.expand()
+          : Center(
+              child: Icon(
+                isAudio
+                    ? Icons.audio_file_outlined
+                    : Icons.image_not_supported_outlined,
+                color: colorScheme.onSurfaceVariant,
+                size: AppSizes.mediaPlaceholderIcon,
+              ),
+            ),
     );
   }
 }

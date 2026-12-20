@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../core/theme/app_tokens.dart';
-
 class NexoraBrand extends StatelessWidget {
   const NexoraBrand({super.key});
 
@@ -14,22 +12,12 @@ class NexoraBrand extends StatelessWidget {
       header: true,
       label: 'Nexora',
       child: ExcludeSemantics(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.speed_rounded,
-              color: colorScheme.primary,
-              size: AppSizes.touchTarget - AppSpacing.xs,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Text(
-              'Nexora',
-              style: textTheme.headlineMedium?.copyWith(
-                color: colorScheme.primary,
-              ),
-            ),
-          ],
+        child: Text(
+          'Nexora',
+          style: textTheme.headlineMedium?.copyWith(
+            color: colorScheme.onSurface,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
     );

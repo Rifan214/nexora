@@ -10,6 +10,10 @@ class DownloadHistoryItem {
     this.thumbnailUrl,
     this.selectedQuality,
     this.durationSeconds,
+    this.platform,
+    this.uploader,
+    this.sourceUrl,
+    this.fileSizeBytes,
   });
 
   final String id;
@@ -20,6 +24,10 @@ class DownloadHistoryItem {
   final String localFilePath;
   final DateTime createdAt;
   final int? durationSeconds;
+  final String? platform;
+  final String? uploader;
+  final String? sourceUrl;
+  final int? fileSizeBytes;
 
   factory DownloadHistoryItem.fromDatabase(Map<String, Object?> values) {
     return DownloadHistoryItem(
@@ -33,6 +41,10 @@ class DownloadHistoryItem {
         _readInt(values['created_at']),
       ),
       durationSeconds: _readOptionalInt(values['duration_seconds']),
+      platform: _readOptionalText(values['platform']),
+      uploader: _readOptionalText(values['uploader']),
+      sourceUrl: _readOptionalText(values['source_url']),
+      fileSizeBytes: _readOptionalInt(values['file_size_bytes']),
     );
   }
 
@@ -46,6 +58,10 @@ class DownloadHistoryItem {
       'local_file_path': localFilePath,
       'created_at': createdAt.millisecondsSinceEpoch,
       'duration_seconds': durationSeconds,
+      'platform': platform,
+      'uploader': uploader,
+      'source_url': sourceUrl,
+      'file_size_bytes': fileSizeBytes,
     };
   }
 

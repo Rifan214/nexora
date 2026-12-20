@@ -9,6 +9,7 @@ import '../models/server_config.dart';
 import '../providers/server_config_provider.dart';
 import '../services/server_config_service.dart';
 import '../utils/server_url_validator.dart';
+import 'nexora_button.dart';
 
 /// Card widget allowing users to inspect and override the backend development server.
 class ServerConfigurationCard extends ConsumerStatefulWidget {
@@ -292,7 +293,6 @@ class _ServerConfigurationCardState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  flex: 3,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -305,15 +305,29 @@ class _ServerConfigurationCardState
                         enableSuggestions: false,
                         decoration: const InputDecoration(
                           hintText: '192.168.1.15',
-                          prefixIcon: Icon(Icons.computer_rounded, size: 20),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.sm,
+                          ),
+                          prefixIcon: Padding(
+                            padding: EdgeInsets.only(
+                              left: AppSpacing.sm,
+                              right: AppSpacing.xs,
+                            ),
+                            child: Icon(Icons.computer_rounded, size: 18),
+                          ),
+                          prefixIconConstraints: BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 0,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  flex: 2,
+                SizedBox(
+                  width: 96,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -322,13 +336,17 @@ class _ServerConfigurationCardState
                       TextField(
                         controller: _portController,
                         keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(5),
                         ],
                         decoration: const InputDecoration(
                           hintText: '8000',
-                          prefixIcon: Icon(Icons.numbers_rounded, size: 20),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm,
+                            vertical: AppSpacing.sm,
+                          ),
                         ),
                       ),
                     ],
@@ -457,16 +475,19 @@ class _ServerConfigurationCardState
                 if (activeConfig.isCustomOverride)
                   TextButton.icon(
                     onPressed: _handleReset,
+                    style: NexoraDialogButtonStyles.ghost(context),
                     icon: const Icon(Icons.restart_alt_rounded, size: 18),
                     label: const Text('Reset to Default'),
                   ),
                 OutlinedButton.icon(
                   onPressed: _isTestingConnection ? null : _handleTestConnection,
+                  style: NexoraDialogButtonStyles.secondary(context),
                   icon: const Icon(Icons.network_check_rounded, size: 18),
                   label: const Text('Test Connection'),
                 ),
                 FilledButton.icon(
                   onPressed: _handleApply,
+                  style: NexoraDialogButtonStyles.primary(context),
                   icon: const Icon(Icons.check_rounded, size: 18),
                   label: const Text('Save'),
                 ),

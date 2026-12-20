@@ -12,6 +12,7 @@ import '../models/download_job.dart';
 import '../models/job_update.dart';
 import '../models/media_download_type.dart';
 import '../models/media_metadata.dart';
+import '../models/platform_capability.dart';
 import '../models/playlist_metadata.dart';
 import '../services/api_service.dart';
 import '../services/device_file_service.dart';
@@ -66,10 +67,9 @@ class MediaRepository {
     final mediaResponse = MediaInfoResponse.fromJson(response);
 
     if (!mediaResponse.success) {
-      throw ApiException(
-        mediaResponse.error?.details.isNotEmpty == true
-            ? mediaResponse.error!.details
-            : mediaResponse.message,
+      throw _buildApiException(
+        errorPayload: rawData == null ? response['error'] : response['error'],
+        fallbackMessage: mediaResponse.message,
       );
     }
 
@@ -88,18 +88,21 @@ class MediaRepository {
     return metadata;
   }
 
-  Future<PlaylistMetadata> getPlaylistInfo(String url) async {
+  Future<PlaylistMetadata> getPlaylistInfo(
+    String url, {
+    Map<String, dynamic>? headers,
+  }) async {
     final response = await _apiService.postJson(
       ApiPaths.mediaPlaylistInfo,
       data: {'url': url.trim()},
+      headers: headers,
     );
     final playlistResponse = PlaylistInfoResponse.fromJson(response);
 
     if (!playlistResponse.success) {
-      throw ApiException(
-        playlistResponse.error?.details.isNotEmpty == true
-            ? playlistResponse.error!.details
-            : playlistResponse.message,
+      throw _buildApiException(
+        errorPayload: response['error'],
+        fallbackMessage: playlistResponse.message,
       );
     }
 
@@ -138,10 +141,9 @@ class MediaRepository {
     final downloadResponse = DownloadJobResponse.fromJson(response);
 
     if (!downloadResponse.success) {
-      throw ApiException(
-        downloadResponse.error?.details.isNotEmpty == true
-            ? downloadResponse.error!.details
-            : downloadResponse.message,
+      throw _buildApiException(
+        errorPayload: response['error'],
+        fallbackMessage: downloadResponse.message,
       );
     }
 
@@ -151,6 +153,55 @@ class MediaRepository {
     }
 
     return job;
+  }
+
+  Future<List<PlatformCapability>> getPlatforms({
+    CancelToken? cancelToken,
+  }) async {
+    final response = await _apiService.getJson(
+      ApiPaths.platforms,
+      cancelToken: cancelToken,
+    );
+    if (response['success'] != true) {
+      throw _buildApiException(
+        errorPayload: response['error'],
+        fallbackMessage: response['message'] as String? ??
+            'Unable to load supported platforms.',
+      );
+    }
+    final rawList = response['data'];
+    if (rawList is! List) {
+      throw const ApiException('Invalid platform list from server.');
+    }
+    return rawList
+        .whereType<Map>()
+        .map(
+          (item) => PlatformCapability.fromJson(
+            Map<String, dynamic>.from(item),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  ApiException _buildApiException({
+    required Object? errorPayload,
+    required String fallbackMessage,
+  }) {
+    if (errorPayload is Map) {
+      final err = Map<String, dynamic>.from(errorPayload);
+      final details = (err['details'] as String?)?.trim();
+      final code = (err['code'] as String?)?.trim();
+      final platform = (err['platform'] as String?)?.trim();
+      final actionHint = (err['action_hint'] as String?)?.trim();
+      return ApiException(
+        details != null && details.isNotEmpty ? details : fallbackMessage,
+        code: code != null && code.isNotEmpty ? code : null,
+        platform: platform != null && platform.isNotEmpty ? platform : null,
+        actionHint:
+            actionHint != null && actionHint.isNotEmpty ? actionHint : null,
+      );
+    }
+    return ApiException(fallbackMessage);
   }
 
   Future<JobUpdate> cancelDownloadJob(

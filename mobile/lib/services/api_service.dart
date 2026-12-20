@@ -79,7 +79,7 @@ class ApiService {
         deleteOnError: true,
       );
     } on DioException catch (error) {
-      throw ApiException(_messageForDioException(error));
+      throw _apiExceptionForDioException(error);
     } on ApiException {
       rethrow;
     } catch (_) {
@@ -114,12 +114,63 @@ class ApiService {
 
       throw const ApiException('Invalid response from server.');
     } on DioException catch (error) {
-      throw ApiException(_messageForDioException(error));
+      throw _apiExceptionForDioException(error);
     } on ApiException {
       rethrow;
     } catch (_) {
       throw const ApiException('Unable to contact the backend.');
     }
+  }
+
+  ApiException _apiExceptionForDioException(DioException error) {
+    if (error.type == DioExceptionType.badResponse && error.response != null) {
+      final response = error.response!;
+      final data = response.data;
+      if (data is Map) {
+        final payload = Map<String, dynamic>.from(data);
+        final errorMap = payload['error'];
+        String? code;
+        String? platform;
+        String? actionHint;
+        String? category;
+        bool? authenticated;
+        String? details;
+        if (errorMap is Map) {
+          final err = Map<String, dynamic>.from(errorMap);
+          code = _nonEmptyString(err['code']);
+          platform = _nonEmptyString(err['platform']);
+          actionHint = _nonEmptyString(err['action_hint']);
+          category = _nonEmptyString(err['category']);
+          final authRaw = err['authenticated'];
+          if (authRaw is bool) {
+            authenticated = authRaw;
+          }
+          details = _nonEmptyString(err['details']);
+        }
+        final message = details ??
+            _nonEmptyString(payload['message']) ??
+            (response.statusCode != null
+                ? 'Server returned status code ${response.statusCode}.'
+                : 'Server unavailable.');
+        return ApiException(
+          message,
+          code: code,
+          platform: platform,
+          actionHint: actionHint,
+          category: category,
+          authenticated: authenticated,
+        );
+      }
+    }
+    return ApiException(_messageForDioException(error));
+  }
+
+  String? _nonEmptyString(Object? value) {
+    if (value is String) {
+      final trimmed = value.trim();
+      return trimmed.isEmpty ? null : trimmed;
+    }
+    return null;
   }
 
   String _messageForDioException(DioException error) {
@@ -184,7 +235,9 @@ class ApiService {
 
   void _logJsonResponse(String requestLabel, Map<String, dynamic> response) {
     if (kDebugMode) {
-      if (requestLabel.contains('/auth/x/session')) {
+      if (requestLabel.contains('/auth/x/session') ||
+          requestLabel.contains('/auth/tiktok/session') ||
+          requestLabel.contains('/auth/instagram/session')) {
         debugPrint('$requestLabel raw JSON response: [SAFE AUTH METADATA]');
       } else {
         debugPrint('$requestLabel raw JSON response: ${jsonEncode(response)}');

@@ -20,6 +20,7 @@ class BatchImportItem {
     this.selectedVideoQuality,
     this.selectedAudioOptionLabel,
     this.error,
+    this.authRecoveryPlatform,
   });
 
   static const _unset = Object();
@@ -31,6 +32,7 @@ class BatchImportItem {
   final VideoQuality? selectedVideoQuality;
   final String? selectedAudioOptionLabel;
   final String? error;
+  final String? authRecoveryPlatform;
 
   bool get hasSelection {
     return switch (mediaType) {
@@ -47,6 +49,7 @@ class BatchImportItem {
     Object? selectedVideoQuality = _unset,
     Object? selectedAudioOptionLabel = _unset,
     Object? error = _unset,
+    Object? authRecoveryPlatform = _unset,
   }) {
     return BatchImportItem(
       url: url,
@@ -62,6 +65,9 @@ class BatchImportItem {
           ? this.selectedAudioOptionLabel
           : selectedAudioOptionLabel as String?,
       error: identical(error, _unset) ? this.error : error as String?,
+      authRecoveryPlatform: identical(authRecoveryPlatform, _unset)
+          ? this.authRecoveryPlatform
+          : authRecoveryPlatform as String?,
     );
   }
 }
@@ -195,4 +201,46 @@ List<String> normalizeBatchUrls(Iterable<String> lines) {
     }
   }
   return urls.toList(growable: false);
+}
+
+List<String> extractCleanBatchUrls(String rawInput) {
+  final cleaned = <String>{};
+  final leadingWrapper = RegExp(r'''^[\(\["'`\-•*]+''');
+  final trailingWrapper = RegExp(r'''[\)\],;"'`!\.]+$''');
+  final schemePrefix = RegExp(r'^https?://', caseSensitive: false);
+
+  for (final rawLine in rawInput.split(RegExp(r'\r?\n'))) {
+    final trimmedLine = rawLine.trim();
+    if (trimmedLine.isEmpty ||
+        trimmedLine.startsWith('#') ||
+        trimmedLine.startsWith('//')) {
+      continue;
+    }
+
+    for (final rawToken in trimmedLine.split(RegExp(r'\s+'))) {
+      var token = rawToken
+          .replaceFirst(leadingWrapper, '')
+          .replaceFirst(trailingWrapper, '');
+      if (token.isEmpty || !schemePrefix.hasMatch(token)) {
+        continue;
+      }
+      if (token.contains('<') ||
+          token.contains('>') ||
+          token.contains('{') ||
+          token.contains('}')) {
+        continue;
+      }
+
+      final uri = Uri.tryParse(token);
+      if (uri != null &&
+          uri.isAbsolute &&
+          (uri.scheme.toLowerCase() == 'http' ||
+              uri.scheme.toLowerCase() == 'https') &&
+          uri.host.isNotEmpty) {
+        cleaned.add(token);
+      }
+    }
+  }
+
+  return List.unmodifiable(cleaned);
 }

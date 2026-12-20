@@ -11,6 +11,11 @@ class TrackedDownload {
     this.selectedVideoQuality,
     this.downloadUrl,
     this.error,
+    this.stage,
+    this.downloadedBytes,
+    this.totalBytes,
+    this.speedBps,
+    this.etaSeconds,
     this.fileDownloadLoading = false,
     this.fileDownloadProgress = 0,
     this.fileDownloadError,
@@ -32,6 +37,11 @@ class TrackedDownload {
   final int progress;
   final String? downloadUrl;
   final String? error;
+  final String? stage;
+  final int? downloadedBytes;
+  final int? totalBytes;
+  final double? speedBps;
+  final int? etaSeconds;
   final bool fileDownloadLoading;
   final int fileDownloadProgress;
   final String? fileDownloadError;
@@ -69,6 +79,11 @@ class TrackedDownload {
     int? progress,
     Object? downloadUrl = _unset,
     Object? error = _unset,
+    Object? stage = _unset,
+    Object? downloadedBytes = _unset,
+    Object? totalBytes = _unset,
+    Object? speedBps = _unset,
+    Object? etaSeconds = _unset,
     bool? fileDownloadLoading,
     int? fileDownloadProgress,
     Object? fileDownloadError = _unset,
@@ -90,6 +105,19 @@ class TrackedDownload {
           ? this.downloadUrl
           : downloadUrl as String?,
       error: identical(error, _unset) ? this.error : error as String?,
+      stage: identical(stage, _unset) ? this.stage : stage as String?,
+      downloadedBytes: identical(downloadedBytes, _unset)
+          ? this.downloadedBytes
+          : downloadedBytes as int?,
+      totalBytes: identical(totalBytes, _unset)
+          ? this.totalBytes
+          : totalBytes as int?,
+      speedBps: identical(speedBps, _unset)
+          ? this.speedBps
+          : speedBps as double?,
+      etaSeconds: identical(etaSeconds, _unset)
+          ? this.etaSeconds
+          : etaSeconds as int?,
       fileDownloadLoading: fileDownloadLoading ?? this.fileDownloadLoading,
       fileDownloadProgress: fileDownloadProgress ?? this.fileDownloadProgress,
       fileDownloadError: identical(fileDownloadError, _unset)

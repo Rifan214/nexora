@@ -5,7 +5,6 @@ import '../core/network/api_exception.dart';
 import '../models/x_auth_session.dart';
 import '../services/x_auth_service.dart';
 import '../services/x_auth_storage.dart';
-import '../services/x_cookie_manager.dart';
 
 enum XAuthStatusType {
   unauthenticated,
@@ -210,7 +209,6 @@ class XAuthController extends Notifier<XAuthState> {
     final currentSession = state.session;
     final storage = ref.read(xAuthStorageProvider);
     final service = ref.read(xAuthServiceProvider);
-    final cookieManager = ref.read(xCookieManagerProvider);
 
     final sessionId =
         currentSession?.sessionId ?? await storage.readSessionId();
@@ -224,12 +222,6 @@ class XAuthController extends Notifier<XAuthState> {
 
     await storage.clearSessionId();
     await storage.clearCredentials();
-
-    try {
-      await cookieManager.clearXCookies();
-    } catch (_) {
-      // Safe fallback: continue logout state reset
-    }
 
     state = const XAuthState.unauthenticated();
   }
