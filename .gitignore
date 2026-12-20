@@ -126,5 +126,6 @@ migrate_working_dir/
 docs/ui/stitch
 command.txt
 catatan.txt
+test_urls.txt
 # Internal development documentation
 docs/
