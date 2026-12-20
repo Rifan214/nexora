@@ -389,28 +389,60 @@ class MediaService:
             self._log_failure(normalized_url, api_error.message, api_error.details, exc)
             raise api_error from None
 
-    def get_playlist_metadata(self, url: str) -> PlaylistMetadata:
+    def get_playlist_metadata(
+        self,
+        url: str,
+        *,
+        auth_source: str = "guest",
+        auth_session_id: str | None = None,
+    ) -> PlaylistMetadata:
         """Extract a flat playlist preview without resolving item formats."""
         normalized_url = validate_http_url(url)
         logger.info("Playlist metadata extraction started url=%s", normalized_url)
 
         try:
-            if detect_platform_from_url(normalized_url) == "tiktok":
-                raise APIError(
-                    code="TIKTOK_PLAYLIST_NOT_SUPPORTED",
-                    message="TikTok playlist import is unavailable",
-                    details="TikTok playlist import is not supported. Paste individual TikTok video URLs instead.",
-                    status_code=501,
+            detected_platform = detect_platform_from_url(normalized_url)
+            hostname = (urlsplit(normalized_url).hostname or "").casefold()
+            self._ensure_playlist_supported_for_target(
+                detected_platform=detected_platform,
+                hostname=hostname,
+            )
+
+            cookie_file: Path | None = None
+            lease_platform: str | None = None
+            if auth_source == "user_session" and auth_session_id:
+                if detected_platform == "twitter":
+                    cookie_file = self._x_auth_manager.acquire_session_lease(
+                        source=auth_source,
+                        session_id=auth_session_id,
+                    )
+                    lease_platform = "twitter" if cookie_file is not None else None
+                elif detected_platform == "instagram":
+                    cookie_file = self._instagram_auth_manager.acquire_session_lease(
+                        source=auth_source,
+                        session_id=auth_session_id,
+                    )
+                    lease_platform = "instagram" if cookie_file is not None else None
+
+            try:
+                info, _ = self._extract_playlist_info_with_youtube_mix_fallback(
+                    normalized_url,
+                    cookie_file=cookie_file,
                 )
-            info, _ = self._extract_playlist_info_with_youtube_mix_fallback(normalized_url)
+            finally:
+                if lease_platform == "twitter":
+                    self._x_auth_manager.release_session_lease(
+                        source=auth_source,
+                        session_id=auth_session_id,
+                    )
+                elif lease_platform == "instagram":
+                    self._instagram_auth_manager.release_session_lease(
+                        source=auth_source,
+                        session_id=auth_session_id,
+                    )
+
             platform = self._detect_platform(info)
-            if platform == "tiktok":
-                raise APIError(
-                    code="TIKTOK_PLAYLIST_NOT_SUPPORTED",
-                    message="TikTok playlist import is unavailable",
-                    details="TikTok playlist import is not supported. Paste individual TikTok video URLs instead.",
-                    status_code=501,
-                )
+            self._ensure_playlist_supported_for_target(detected_platform=platform)
             self._ensure_supported_media_platform(platform)
 
             items = self._build_playlist_items(info)
@@ -775,6 +807,7 @@ class MediaService:
             if downloaded_file is None or not downloaded_file.is_file():
                 raise FileNotFoundError("Downloaded file was not found in storage/temp")
 
+            self._emit_stage_update(job_id, job_manager=job_manager, stage="validating")
             from app.utils.media_probe import validate_download_artifact
             validate_download_artifact(downloaded_file, output_type=output_type)
 
@@ -1248,11 +1281,16 @@ class MediaService:
     def _extract_playlist_info_with_youtube_mix_fallback(
         self,
         url: str,
+        *,
+        cookie_file: Path | None = None,
     ) -> tuple[dict[str, Any], str]:
         original_error: APIError | None = None
         candidate: tuple[str, str, str] | None = None
         try:
-            return self._extract_playlist_info_or_raise_api_error(url), url
+            return (
+                self._extract_playlist_info_or_raise_api_error(url, cookie_file=cookie_file),
+                url,
+            )
         except APIError as exc:
             candidate = self._youtube_mix_candidate(url, error=exc)
             if candidate is None:
@@ -1940,7 +1978,11 @@ class MediaService:
                     if overall_progress != last_progress["value"]:
                         last_progress["value"] = overall_progress
                         try:
-                            job_manager.update_progress(job_id, overall_progress)
+                            job_manager.update_progress(
+                                job_id,
+                                overall_progress,
+                                stage="downloading",
+                            )
                             logger.info("Download progress job_id=%s progress=%s", job_id, overall_progress)
                         except Exception:
                             return
@@ -1948,6 +1990,8 @@ class MediaService:
 
             total = payload.get("total_bytes") or payload.get("total_bytes_estimate")
             downloaded = payload.get("downloaded_bytes") or 0
+            speed_bps = self._optional_float(payload.get("speed"))
+            eta_seconds = self._int_or_none(payload.get("eta"))
             resume_progress = (downloaded, total)
             if resume_progress != last_resume_progress["value"]:
                 last_resume_progress["value"] = resume_progress
@@ -1967,18 +2011,43 @@ class MediaService:
             if overall_progress != last_progress["value"]:
                 last_progress["value"] = overall_progress
                 try:
-                    job_manager.update_progress(job_id, overall_progress)
+                    job_manager.update_progress(
+                        job_id,
+                        overall_progress,
+                        stage="downloading",
+                        downloaded_bytes=self._int_or_none(downloaded),
+                        total_bytes=self._int_or_none(total),
+                        speed_bps=speed_bps,
+                        eta_seconds=eta_seconds,
+                    )
                     logger.info("Download progress job_id=%s progress=%s", job_id, overall_progress)
                 except Exception:
                     return
 
         return hook
 
-    def _build_postprocessor_hook(self, job_id: UUID):
-        def hook(_: dict[str, Any]) -> None:
+    def _build_postprocessor_hook(self, job_id: UUID, job_manager: JobManager | None = None):
+        def hook(payload: dict[str, Any]) -> None:
             self._process_manager.raise_if_cancelled(job_id)
+            if job_manager is not None and isinstance(payload, dict) and payload.get("status") == "started":
+                self._emit_stage_update(job_id, job_manager=job_manager, stage="muxing")
 
         return hook
+
+    @staticmethod
+    def _emit_stage_update(job_id: UUID, *, job_manager: JobManager, stage: str) -> None:
+        try:
+            job_manager.update_stage(job_id, stage=stage)
+        except Exception:
+            return
+
+    @staticmethod
+    def _optional_float(value: Any) -> float | None:
+        try:
+            parsed = float(value)
+            return parsed if parsed >= 0 else None
+        except (TypeError, ValueError):
+            return None
 
     def _build_download_options(
         self,
@@ -2014,7 +2083,7 @@ class MediaService:
                     format_selector=format_selector,
                 )
             ],
-            "postprocessor_hooks": [self._build_postprocessor_hook(job_id)],
+            "postprocessor_hooks": [self._build_postprocessor_hook(job_id, job_manager=job_manager)],
             "remote_components": list(_YTDLP_REMOTE_COMPONENTS),
         }
         if enable_file_urls:
@@ -2443,10 +2512,15 @@ class MediaService:
 
         raise AssertionError("TikTok extraction retry loop terminated unexpectedly")
 
-    def _extract_playlist_info(self, url: str) -> dict[str, Any]:
+    def _extract_playlist_info(
+        self,
+        url: str,
+        *,
+        cookie_file: Path | None = None,
+    ) -> dict[str, Any]:
         # Flat extraction intentionally avoids resolving each video's formats.
         # Batch Import performs that work later, sequentially, for selected URLs.
-        ydl_options = {
+        ydl_options: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
             "noplaylist": False,
@@ -2455,6 +2529,8 @@ class MediaService:
             "cachedir": False,
             "remote_components": list(_YTDLP_REMOTE_COMPONENTS),
         }
+        if cookie_file is not None:
+            ydl_options["cookiefile"] = str(cookie_file)
         with YoutubeDL(ydl_options) as youtube_dl:
             extracted_info = youtube_dl.extract_info(url, download=False)
 
@@ -2474,9 +2550,16 @@ class MediaService:
             )
         return extracted_info
 
-    def _extract_playlist_info_or_raise_api_error(self, url: str) -> dict[str, Any]:
+    def _extract_playlist_info_or_raise_api_error(
+        self,
+        url: str,
+        *,
+        cookie_file: Path | None = None,
+    ) -> dict[str, Any]:
         try:
-            return self._extract_playlist_info(url)
+            if cookie_file is None:
+                return self._extract_playlist_info(url)
+            return self._extract_playlist_info(url, cookie_file=cookie_file)
         except APIError:
             raise
         except (DownloadError, ExtractorError) as exc:
@@ -2543,6 +2626,7 @@ class MediaService:
                     details="Use a public Danbooru post URL in the form https://danbooru.donmai.us/posts/<id>.",
                     status_code=422,
                 )
+            return normalize_media_url(normalized_url)
 
         if platform == "rule34video" or hostname in _RULE34VIDEO_HOSTNAMES:
             if not is_rule34video_media_url(normalized_url):
@@ -2593,6 +2677,41 @@ class MediaService:
         if "vimeo" in haystack:
             return "vimeo"
         return "unknown"
+
+    @staticmethod
+    def _ensure_playlist_supported_for_target(
+        *,
+        detected_platform: str,
+        hostname: str = "",
+    ) -> None:
+        if detected_platform == "tiktok":
+            raise APIError(
+                code="TIKTOK_PLAYLIST_NOT_SUPPORTED",
+                message="TikTok playlist import is unavailable",
+                details="TikTok playlist import is not supported. Paste individual TikTok video URLs instead.",
+                status_code=501,
+            )
+        if detected_platform == "hanime" or hostname in _HANIME_HOSTNAMES:
+            raise APIError(
+                code="HANIME_PLAYLIST_NOT_SUPPORTED",
+                message="Hanime playlist import is unavailable",
+                details="Hanime playlist import is not supported. Paste individual Hanime video URLs instead.",
+                status_code=501,
+            )
+        if detected_platform == "danbooru" or hostname in _DANBOORU_HOSTNAMES:
+            raise APIError(
+                code="DANBOORU_PLAYLIST_NOT_SUPPORTED",
+                message="Danbooru playlist import is unavailable",
+                details="Danbooru playlist import is not supported. Paste individual Danbooru post URLs instead.",
+                status_code=501,
+            )
+        if detected_platform == "rule34video" or hostname in _RULE34VIDEO_HOSTNAMES:
+            raise APIError(
+                code="RULE34VIDEO_PLAYLIST_NOT_SUPPORTED",
+                message="Rule34Video playlist import is unavailable",
+                details="Rule34Video playlist import is not supported. Paste individual Rule34Video post URLs instead.",
+                status_code=501,
+            )
 
     @staticmethod
     def _ensure_supported_media_platform(platform: str) -> None:
@@ -2649,6 +2768,21 @@ class MediaService:
                 code="FACEBOOK_MEDIA_NOT_AVAILABLE",
                 message=_FACEBOOK_MEDIA_NOT_AVAILABLE_MESSAGE,
                 details=_FACEBOOK_MEDIA_NOT_AVAILABLE_MESSAGE,
+                status_code=422,
+            )
+
+        if platform == "reddit":
+            formats = info.get("formats") or []
+            if self._quality_selector.build_qualities(
+                formats,
+                platform=platform,
+            ) or self._has_audio_available(formats, platform=platform):
+                return
+
+            raise APIError(
+                code="REDDIT_MEDIA_NOT_AVAILABLE",
+                message=_REDDIT_MEDIA_NOT_AVAILABLE_MESSAGE,
+                details=_REDDIT_MEDIA_NOT_AVAILABLE_MESSAGE,
                 status_code=422,
             )
 

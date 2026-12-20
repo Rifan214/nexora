@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
 from uuid import UUID, uuid4
 
@@ -36,6 +36,11 @@ class DownloadJob(BaseModel):
     error_message: str | None = Field(default=None, description="Failure reason if any")
     download_url: str | None = Field(default=None, description="Completed file URL if available")
     expires_at: datetime | None = Field(default=None, description="Expiration timestamp if any")
+    stage: str | None = Field(default=None, description="Current processing stage if active")
+    downloaded_bytes: int | None = Field(default=None, ge=0, description="Transferred byte count")
+    total_bytes: int | None = Field(default=None, ge=0, description="Estimated or exact total bytes")
+    speed_bps: float | None = Field(default=None, ge=0.0, description="Transfer speed in bytes per second")
+    eta_seconds: int | None = Field(default=None, ge=0, description="Estimated remaining seconds")
 
 
 class DownloadJobStatusResponse(BaseModel):
@@ -53,6 +58,11 @@ class DownloadJobStatusResponse(BaseModel):
     error_message: str | None = Field(default=None, description="Failure reason if any")
     download_url: str | None = Field(default=None, description="Completed file URL if available")
     expires_at: datetime | None = Field(default=None, description="Expiration timestamp if any")
+    stage: str | None = Field(default=None, description="Current processing stage if active")
+    downloaded_bytes: int | None = Field(default=None, ge=0, description="Transferred byte count")
+    total_bytes: int | None = Field(default=None, ge=0, description="Estimated or exact total bytes")
+    speed_bps: float | None = Field(default=None, ge=0.0, description="Transfer speed in bytes per second")
+    eta_seconds: int | None = Field(default=None, ge=0, description="Estimated remaining seconds")
 
     @classmethod
     def from_job(cls, job: DownloadJob) -> "DownloadJobStatusResponse":

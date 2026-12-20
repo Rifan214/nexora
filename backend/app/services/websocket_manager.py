@@ -103,13 +103,24 @@ class WebSocketManager:
 
 
 def build_job_update_message(job: DownloadJob) -> JobUpdateMessage:
-    return {
+    message: JobUpdateMessage = {
         "job_id": str(job.job_id),
         "status": job.status.value,
         "progress": 0 if job.status is JobStatus.failed else job.progress,
         "download_url": job.download_url,
         "error": job.error_message if job.status in {JobStatus.failed, JobStatus.expired} else None,
     }
+    if job.stage is not None:
+        message["stage"] = job.stage
+    if job.downloaded_bytes is not None:
+        message["downloaded_bytes"] = job.downloaded_bytes
+    if job.total_bytes is not None:
+        message["total_bytes"] = job.total_bytes
+    if job.speed_bps is not None:
+        message["speed_bps"] = job.speed_bps
+    if job.eta_seconds is not None:
+        message["eta_seconds"] = job.eta_seconds
+    return message
 
 
 @lru_cache

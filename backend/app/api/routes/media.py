@@ -11,7 +11,12 @@ from app.api.dependencies import (
     get_x_user_session_store,
     run_lazy_cleanup,
 )
-from app.core.exceptions import APIError
+from app.core.exceptions import (
+    _IMPORT_SESSION_CODES,
+    _SESSION_RECONNECT_CODES,
+    APIError,
+    _infer_error_category,
+)
 from app.models.instagram_auth import InstagramAuthStatus
 from app.models.job import JobCreateResponse
 from app.models.media import MediaMetadata, PlaylistMetadata
@@ -208,6 +213,82 @@ def _resolve_instagram_session_context(
     return "user_session", clean_id
 
 
+def _resolve_platform_auth_context(
+    platform: str,
+    *,
+    x_session_id: str | None,
+    tiktok_session_id: str | None,
+    instagram_session_id: str | None,
+    x_store: EphemeralXUserSessionStore,
+    tiktok_store: EphemeralTikTokUserSessionStore,
+    instagram_store: EphemeralInstagramUserSessionStore,
+) -> tuple[str, str | None]:
+    """Resolve optional user-session authentication headers for the detected platform."""
+    if platform == "twitter":
+        return _resolve_x_session_context(x_session_id, x_store)
+    if platform == "tiktok":
+        return _resolve_tiktok_session_context(tiktok_session_id, tiktok_store)
+    if platform == "instagram":
+        return _resolve_instagram_session_context(instagram_session_id, instagram_store)
+    return "guest", None
+
+
+_PLATFORM_DISPLAY_NAMES = {
+    "twitter": "X",
+    "tiktok": "TikTok",
+    "instagram": "Instagram",
+}
+
+
+def _enrich_metadata_api_error(
+    exc: APIError,
+    *,
+    platform: str,
+    authenticated: bool,
+) -> APIError:
+    """Attach taxonomy category and authenticated state without masking real failures."""
+    if exc.code in _SESSION_RECONNECT_CODES:
+        exc.authenticated = False
+        exc.category = "session_expired"
+        exc.action_hint = "reconnect_session"
+        exc.platform = exc.platform or (platform if platform in _PLATFORM_DISPLAY_NAMES else None)
+        return exc
+
+    resolved_platform = exc.platform or (platform if platform != "unknown" else None)
+    exc.platform = resolved_platform
+    exc.authenticated = authenticated
+
+    if authenticated and exc.code in _IMPORT_SESSION_CODES:
+        exc.action_hint = None
+        display_name = _PLATFORM_DISPLAY_NAMES.get(resolved_platform or "", "Platform")
+        if exc.code.endswith("_MEDIA_NOT_AVAILABLE") or exc.code == "TIKTOK_LOGIN_REQUIRED" or exc.status_code == 404:
+            exc.category = "media_unavailable"
+            msg = (
+                f"Your {display_name} session is active, but this media appears deleted, "
+                "private, or no longer available."
+            )
+            exc.message = msg
+            exc.details = msg
+        else:
+            exc.category = "platform_unavailable"
+            msg = (
+                f"Your {display_name} session is active, but {display_name} is currently "
+                "unreachable or failed to return media metadata. Try again later."
+            )
+            exc.message = msg
+            exc.details = msg
+        return exc
+
+    exc.category = _infer_error_category(
+        exc.code,
+        exc.status_code,
+        exc.message,
+        exc.details,
+        authenticated=authenticated,
+    )
+    return exc
+
+
 @router.post(
     "/info",
     response_model=APIResponse[MediaMetadata],
@@ -231,23 +312,31 @@ def media_info(
     logger.info("Incoming media info request url=%s", request.url)
     normalized_url = normalize_media_url(request.url)
     platform = detect_platform_from_url(normalized_url)
-    if platform == "twitter":
-        auth_source, auth_session_id = _resolve_x_session_context(x_session_id, x_store)
-    elif platform == "tiktok":
-        auth_source, auth_session_id = _resolve_tiktok_session_context(tiktok_session_id, tiktok_store)
-    elif platform == "instagram":
-        auth_source, auth_session_id = _resolve_instagram_session_context(instagram_session_id, instagram_store)
-    else:
-        auth_source, auth_session_id = "guest", None
+    auth_source, auth_session_id = _resolve_platform_auth_context(
+        platform,
+        x_session_id=x_session_id,
+        tiktok_session_id=tiktok_session_id,
+        instagram_session_id=instagram_session_id,
+        x_store=x_store,
+        tiktok_store=tiktok_store,
+        instagram_store=instagram_store,
+    )
 
-    if auth_session_id:
-        metadata = media_service.get_metadata(
-            normalized_url,
-            auth_source=auth_source,
-            auth_session_id=auth_session_id,
-        )
-    else:
-        metadata = media_service.get_metadata(normalized_url)
+    try:
+        if auth_session_id:
+            metadata = media_service.get_metadata(
+                normalized_url,
+                auth_source=auth_source,
+                auth_session_id=auth_session_id,
+            )
+        else:
+            metadata = media_service.get_metadata(normalized_url)
+    except APIError as exc:
+        raise _enrich_metadata_api_error(
+            exc,
+            platform=platform,
+            authenticated=bool(auth_session_id),
+        ) from exc
     return APIResponse.ok(data=metadata)
 
 
@@ -257,16 +346,49 @@ def media_info(
     summary="Get lightweight playlist metadata for Batch Import",
     description=(
         "Returns a playlist title and importable item URLs with lightweight display metadata. "
-        "This endpoint does not extract formats and does not create download jobs."
+        "This endpoint does not extract formats and does not create download jobs. "
+        "Supports optional X-Session-ID, TikTok-Session-ID, and Instagram-Session-ID headers."
     ),
     response_model_exclude_none=True,
 )
 def playlist_info(
     request: PlaylistInfoRequest,
+    x_session_id: str | None = Header(default=None, alias="X-Session-ID"),
+    tiktok_session_id: str | None = Header(default=None, alias="TikTok-Session-ID"),
+    instagram_session_id: str | None = Header(default=None, alias="Instagram-Session-ID"),
     media_service: MediaService = Depends(get_media_service),
+    x_store: EphemeralXUserSessionStore = Depends(get_x_user_session_store),
+    tiktok_store: EphemeralTikTokUserSessionStore = Depends(get_tiktok_user_session_store),
+    instagram_store: EphemeralInstagramUserSessionStore = Depends(get_instagram_user_session_store),
 ) -> APIResponse[PlaylistMetadata]:
     logger.info("Incoming playlist info request url=%s", request.url)
-    metadata = media_service.get_playlist_metadata(request.url)
+    normalized_url = normalize_media_url(request.url)
+    platform = detect_platform_from_url(normalized_url)
+    auth_source, auth_session_id = _resolve_platform_auth_context(
+        platform,
+        x_session_id=x_session_id,
+        tiktok_session_id=tiktok_session_id,
+        instagram_session_id=instagram_session_id,
+        x_store=x_store,
+        tiktok_store=tiktok_store,
+        instagram_store=instagram_store,
+    )
+
+    try:
+        if auth_session_id:
+            metadata = media_service.get_playlist_metadata(
+                request.url,
+                auth_source=auth_source,
+                auth_session_id=auth_session_id,
+            )
+        else:
+            metadata = media_service.get_playlist_metadata(request.url)
+    except APIError as exc:
+        raise _enrich_metadata_api_error(
+            exc,
+            platform=platform,
+            authenticated=bool(auth_session_id),
+        ) from exc
     return APIResponse.ok(data=metadata)
 
 
@@ -302,14 +424,15 @@ def media_download(
     )
     normalized_url = normalize_media_url(request.url)
     platform = detect_platform_from_url(normalized_url)
-    if platform == "twitter":
-        auth_source, auth_session_id = _resolve_x_session_context(x_session_id, x_store)
-    elif platform == "tiktok":
-        auth_source, auth_session_id = _resolve_tiktok_session_context(tiktok_session_id, tiktok_store)
-    elif platform == "instagram":
-        auth_source, auth_session_id = _resolve_instagram_session_context(instagram_session_id, instagram_store)
-    else:
-        auth_source, auth_session_id = "guest", None
+    auth_source, auth_session_id = _resolve_platform_auth_context(
+        platform,
+        x_session_id=x_session_id,
+        tiktok_session_id=tiktok_session_id,
+        instagram_session_id=instagram_session_id,
+        x_store=x_store,
+        tiktok_store=tiktok_store,
+        instagram_store=instagram_store,
+    )
 
     request_to_submit = (
         request.model_copy(update={"url": normalized_url})
@@ -317,12 +440,19 @@ def media_download(
         else request
     )
 
-    if auth_session_id:
-        job = media_service.create_download_job(
-            request_to_submit,
-            auth_source=auth_source,
-            auth_session_id=auth_session_id,
-        )
-    else:
-        job = media_service.create_download_job(request_to_submit)
+    try:
+        if auth_session_id:
+            job = media_service.create_download_job(
+                request_to_submit,
+                auth_source=auth_source,
+                auth_session_id=auth_session_id,
+            )
+        else:
+            job = media_service.create_download_job(request_to_submit)
+    except APIError as exc:
+        raise _enrich_metadata_api_error(
+            exc,
+            platform=platform,
+            authenticated=bool(auth_session_id),
+        ) from exc
     return APIResponse.ok(data=JobCreateResponse(job_id=job.job_id))

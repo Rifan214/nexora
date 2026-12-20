@@ -83,14 +83,52 @@ class JobManager:
             if listener not in self._update_listeners:
                 self._update_listeners.append(listener)
 
-    def update_progress(self, job_id: UUID, progress: int) -> DownloadJob:
+    def update_progress(
+        self,
+        job_id: UUID,
+        progress: int,
+        *,
+        stage: str | None = None,
+        downloaded_bytes: int | None = None,
+        total_bytes: int | None = None,
+        speed_bps: float | None = None,
+        eta_seconds: int | None = None,
+    ) -> DownloadJob:
         job = self._get_required_job(job_id)
         self._assert_active(job)
         bounded_progress = max(0, min(99, progress))
+        updates: dict[str, object] = {
+            "status": JobStatus.processing,
+            "progress": max(job.progress, bounded_progress),
+            "updated_at": _utcnow(),
+        }
+        if stage is not None:
+            updates["stage"] = stage
+        if downloaded_bytes is not None:
+            updates["downloaded_bytes"] = max(0, int(downloaded_bytes))
+        if total_bytes is not None:
+            updates["total_bytes"] = max(0, int(total_bytes))
+        if speed_bps is not None:
+            updates["speed_bps"] = max(0.0, float(speed_bps))
+        if eta_seconds is not None:
+            updates["eta_seconds"] = max(0, int(eta_seconds))
+
+        updated_job = job.model_copy(update=updates)
+        return self._store_updated_job(
+            updated_job,
+            expected_statuses={JobStatus.pending, JobStatus.queued, JobStatus.processing},
+        )
+
+    def update_stage(self, job_id: UUID, *, stage: str) -> DownloadJob:
+        """Publish a processing stage transition without mutating progress."""
+        job = self._get_required_job(job_id)
+        self._assert_active(job)
         updated_job = job.model_copy(
             update={
                 "status": JobStatus.processing,
-                "progress": max(job.progress, bounded_progress),
+                "stage": stage,
+                "speed_bps": None,
+                "eta_seconds": None,
                 "updated_at": _utcnow(),
             }
         )
@@ -159,6 +197,11 @@ class JobManager:
                 # retention window after the response body has been sent.
                 "expires_at": now + self._download_expiration,
                 "error_message": None,
+                "stage": None,
+                "downloaded_bytes": None,
+                "total_bytes": None,
+                "speed_bps": None,
+                "eta_seconds": None,
                 "updated_at": now,
             }
         )
@@ -174,6 +217,11 @@ class JobManager:
             update={
                 "status": JobStatus.failed,
                 "error_message": error_message,
+                "stage": None,
+                "downloaded_bytes": None,
+                "total_bytes": None,
+                "speed_bps": None,
+                "eta_seconds": None,
                 "updated_at": _utcnow(),
             }
         )
@@ -219,6 +267,11 @@ class JobManager:
                     "status": JobStatus.cancelled,
                     "download_url": None,
                     "error_message": None,
+                    "stage": None,
+                    "downloaded_bytes": None,
+                    "total_bytes": None,
+                    "speed_bps": None,
+                    "eta_seconds": None,
                     "updated_at": _utcnow(),
                 }
             )
