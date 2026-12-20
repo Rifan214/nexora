@@ -361,5 +361,32 @@ void main() {
       expect(find.text('Custom'), findsOneWidget);
       expect(find.text('Reset to Default'), findsOneWidget);
     });
+
+    testWidgets('gives Server Address and 5-digit Port ample room on narrow screen', (tester) async {
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: 320,
+                  child: ServerConfigurationCard(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final textFields = find.byType(TextField);
+      await tester.enterText(textFields.first, '192.168.100.219');
+      await tester.enterText(textFields.last, '65535');
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(textFields.last).width, 96.0);
+      expect(tester.getSize(textFields.first).width, greaterThanOrEqualTo(160.0));
+    });
   });
 }

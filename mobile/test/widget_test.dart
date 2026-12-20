@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -216,11 +217,13 @@ void main() {
     await tester.pumpWidget(const ProviderScope(child: NexoraApp()));
 
     expect(find.text('Nexora'), findsOneWidget);
-    expect(find.text('Ready to fetch.'), findsOneWidget);
     expect(find.text('Analyze'), findsOneWidget);
-    expect(find.text('Download'), findsOneWidget);
-    expect(find.text('Downloads'), findsOneWidget);
-    expect(find.text('History'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Supported Platforms (9)'), findsOneWidget);
+    expect(find.byTooltip('Home'), findsOneWidget);
+    expect(find.byTooltip('Downloads'), findsOneWidget);
+    expect(find.byTooltip('History'), findsOneWidget);
+    expect(find.byTooltip('Settings'), findsOneWidget);
+    expect(find.byIcon(Icons.speed_rounded), findsNothing);
+    expect(find.text('Online'), findsNothing);
   });
 }

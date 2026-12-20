@@ -3,9 +3,10 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_tokens.dart';
 import '../models/media_download_type.dart';
 import '../models/tracked_download.dart';
+import '../utils/platform_display.dart';
 import 'download_progress_status.dart';
 import 'media_card_parts.dart';
-import 'nexora_brand.dart';
+import 'nexora_button.dart';
 import 'nexora_state_panel.dart';
 
 class DownloadsContent extends StatelessWidget {
@@ -44,12 +45,7 @@ class DownloadsContent extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SizedBox(height: AppSpacing.md),
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: NexoraBrand(),
-              ),
-              const SizedBox(height: AppSpacing.xxl),
+              const SizedBox(height: AppSpacing.lg),
               Row(
                 children: [
                   Expanded(
@@ -61,14 +57,14 @@ class DownloadsContent extends StatelessWidget {
                   _DownloadCountBadge(count: activeCount),
                 ],
               ),
-              const SizedBox(height: AppSpacing.xs),
+              const SizedBox(height: AppSpacing.xxs),
               Text(
                 _downloadsSummary(activeCount),
-                style: textTheme.bodyLarge?.copyWith(
+                style: textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: AppSpacing.xl),
+              const SizedBox(height: AppSpacing.lg),
               AnimatedSwitcher(
                 duration: AppDurations.short,
                 switchInCurve: Curves.easeOutCubic,
@@ -255,7 +251,7 @@ class _DownloadSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   '$title ($count)',
-                  style: textTheme.titleLarge?.copyWith(
+                  style: textTheme.titleMedium?.copyWith(
                     color: colorScheme.onSurface,
                   ),
                 ),
@@ -316,34 +312,18 @@ class _ClearManagerSectionDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final actionStyle = FilledButton.styleFrom(
-      minimumSize: const Size(0, AppSizes.touchTarget),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      textStyle: textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-    );
-
     return AlertDialog(
       title: Text(_title),
       content: Text(_message),
       actions: [
-        FilledButton(
+        OutlinedButton(
           onPressed: () => Navigator.of(context).pop(false),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(
-              colorScheme.surfaceContainerHigh,
-            ),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onSurface),
-          ),
+          style: NexoraDialogButtonStyles.secondary(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(colorScheme.primary),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onPrimary),
-          ),
+          style: NexoraDialogButtonStyles.primary(context),
           child: const Text('Clear'),
         ),
       ],
@@ -426,54 +406,66 @@ class _DownloadCard extends StatelessWidget {
         color: isWaiting ? colorScheme.surfaceContainerLow : null,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final useVerticalLayout = constraints.maxWidth < 520;
-              final thumbnail = NexoraMediaThumbnail(
-                metadata: download.metadata,
-                mediaType: download.mediaType,
-              );
-              final details = _DownloadDetails(
-                download: download,
-                section: section,
-                waitingPosition: waitingPosition,
-              );
-
-              if (useVerticalLayout) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    thumbnail,
-                    const SizedBox(height: AppSpacing.md),
-                    details,
-                    if (action != null) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      Align(alignment: Alignment.centerRight, child: action),
-                    ],
-                  ],
-                );
-              }
-
-              return Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: AppSizes.compactThumbnailWidth,
-                    child: thumbnail,
+                    width: AppSizes.compactCoverWidth,
+                    height: AppSizes.compactCoverHeight,
+                    child: NexoraMediaThumbnail(
+                      metadata: download.metadata,
+                      mediaType: download.mediaType,
+                      compact: true,
+                    ),
                   ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(child: details),
-                  if (action != null) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    action,
-                  ],
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          download.metadata.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Text(
+                          '${formatPlatformDisplayName(download.metadata.platform)} \u2022 ${_qualitySummary(download)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                  ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
-              );
-            },
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              _DownloadDetails(
+                download: download,
+                section: section,
+                waitingPosition: waitingPosition,
+                action: action,
+              ),
+            ],
           ),
         ),
       ),
     );
+  }
+
+  String _qualitySummary(TrackedDownload download) {
+    if (download.mediaType == MediaDownloadType.audio) {
+      return 'MP3';
+    }
+    return download.selectedVideoQuality?.label ?? 'Video';
   }
 
   Widget? _action() {
@@ -506,11 +498,13 @@ class _DownloadDetails extends StatelessWidget {
     required this.download,
     required this.section,
     this.waitingPosition,
+    this.action,
   });
 
   final TrackedDownload download;
   final _DownloadSectionType section;
   final int? waitingPosition;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -528,22 +522,19 @@ class _DownloadDetails extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Text(
-                download.metadata.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.titleLarge,
+        if (isDownloading) ...[
+          Semantics(
+            label: hasKnownProgress ? '$status $progress percent' : status,
+            child: ClipRRect(
+              borderRadius: AppRadii.pill,
+              child: LinearProgressIndicator(
+                value: hasKnownProgress ? progress / 100 : null,
+                minHeight: 6,
               ),
             ),
-            const SizedBox(width: AppSpacing.sm),
-            MediaBadge(label: _qualityLabel(download)),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.lg),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         Row(
           children: [
             Flexible(
@@ -554,26 +545,27 @@ class _DownloadDetails extends StatelessWidget {
               ),
             ),
             if (isDownloading && hasKnownProgress) ...[
-              const Spacer(),
+              const SizedBox(width: AppSpacing.xs),
               Text(
                 '$progress%',
-                style: textTheme.titleMedium?.copyWith(
+                style: textTheme.labelLarge?.copyWith(
                   color: colorScheme.primary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
             ],
+            const Spacer(),
+            if (action != null) action!,
           ],
         ),
-        if (isDownloading) ...[
-          const SizedBox(height: AppSpacing.sm),
-          Semantics(
-            label: hasKnownProgress ? '$status $progress percent' : status,
-            child: ClipRRect(
-              borderRadius: AppRadii.pill,
-              child: LinearProgressIndicator(
-                value: hasKnownProgress ? progress / 100 : null,
-                minHeight: AppSpacing.xs,
-              ),
+        if (isDownloading && !isSavingToDevice && _telemetrySummary() != null) ...[
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            _telemetrySummary()!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -608,8 +600,32 @@ class _DownloadDetails extends StatelessWidget {
           backendStatus: download.status,
           backendProgress: download.progress,
           isSavingToDevice: download.isSavingToDevice,
+          stage: download.stage,
         );
     }
+  }
+
+  String? _telemetrySummary() {
+    final parts = <String>[];
+    final byteProgress = formatByteProgress(
+      download.downloadedBytes,
+      download.totalBytes,
+    );
+    if (byteProgress != null) {
+      parts.add(byteProgress);
+    }
+    final speed = formatTransferSpeed(download.speedBps);
+    if (speed != null) {
+      parts.add(speed);
+    }
+    final eta = formatEta(download.etaSeconds);
+    if (eta != null) {
+      parts.add(eta);
+    }
+    if (parts.isEmpty) {
+      return null;
+    }
+    return parts.join(' \u2022 ');
   }
 
   String? _failureMessage() {
@@ -627,13 +643,6 @@ class _DownloadDetails extends StatelessWidget {
       return 'The download could not be completed.';
     }
     return trimmedMessage;
-  }
-
-  String _qualityLabel(TrackedDownload download) {
-    if (download.mediaType == MediaDownloadType.audio) {
-      return 'MP3';
-    }
-    return download.selectedVideoQuality?.label ?? 'Video';
   }
 
   int _clampProgress(int value) {
@@ -736,7 +745,6 @@ class _CancelDownloadAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final normalizedStatus = status.toLowerCase();
     final isCancelling = normalizedStatus == 'cancelling';
     final isCancellable = normalizedStatus == 'pending' ||
@@ -748,21 +756,13 @@ class _CancelDownloadAction extends StatelessWidget {
       button: true,
       enabled: isCancellable,
       label: isCancelling ? 'Cancelling download' : 'Cancel download',
-      child: TextButton.icon(
+      child: NexoraButton(
+        label: isCancelling ? 'Cancelling...' : 'Cancel',
+        size: NexoraButtonSize.sm,
+        variant: NexoraButtonVariant.destructive,
+        fullWidth: false,
+        isLoading: isCancelling,
         onPressed: isCancellable ? onCancel : null,
-        icon: isCancelling
-            ? const SizedBox(
-                width: AppSpacing.md,
-                height: AppSpacing.md,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.cancel_outlined),
-        label: Text(isCancelling ? 'Cancelling...' : 'Cancel'),
-        style: TextButton.styleFrom(
-          disabledForegroundColor: colorScheme.error.withAlpha(144),
-          minimumSize: const Size(0, AppSizes.touchTarget),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-        ),
       ),
     );
   }
@@ -833,12 +833,6 @@ class _RemoveFromQueueDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final actionStyle = FilledButton.styleFrom(
-      minimumSize: const Size(0, AppSizes.touchTarget),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      textStyle: textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-    );
 
     return AlertDialog(
       icon: Icon(Icons.remove_circle_outline_rounded, color: colorScheme.error),
@@ -848,22 +842,14 @@ class _RemoveFromQueueDialog extends StatelessWidget {
         'The active download will not be affected.',
       ),
       actions: [
-        FilledButton(
+        OutlinedButton(
           onPressed: () => Navigator.of(context).pop(false),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(
-              colorScheme.surfaceContainerHigh,
-            ),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onSurface),
-          ),
+          style: NexoraDialogButtonStyles.secondary(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(colorScheme.error),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onError),
-          ),
+          style: NexoraDialogButtonStyles.destructive(context),
           child: const Text('Remove'),
         ),
       ],

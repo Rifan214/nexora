@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
 
 enum NexoraStateTone {
   neutral,
   success,
+  warning,
   error,
 }
 
@@ -16,6 +18,9 @@ class NexoraStatePanel extends StatelessWidget {
     this.tone = NexoraStateTone.neutral,
     this.icon,
     this.isLoading = false,
+    this.categoryTag,
+    this.statusChip,
+    this.action,
   });
 
   final String title;
@@ -23,70 +28,107 @@ class NexoraStatePanel extends StatelessWidget {
   final NexoraStateTone tone;
   final IconData? icon;
   final bool isLoading;
+  final String? categoryTag;
+  final Widget? statusChip;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final colors = _panelColors(Theme.of(context).colorScheme);
+    final colors = _panelColors(
+      Theme.of(context).colorScheme,
+      NexoraSemanticColors.of(context),
+    );
 
     return Semantics(
       container: true,
       liveRegion: true,
-      excludeSemantics: true,
       label: '$title. $message',
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              ExcludeSemantics(
-                child: Container(
-                  width: AppSizes.touchTarget,
-                  height: AppSizes.touchTarget,
-                  decoration: BoxDecoration(
-                    color: colors.background,
-                    borderRadius: AppRadii.input,
-                  ),
-                  child: Center(
-                    child: isLoading
-                        ? SizedBox(
-                            width: AppSpacing.xl,
-                            height: AppSpacing.xl,
-                            child: CircularProgressIndicator(
-                              color: colors.foreground,
-                              strokeWidth: 2.5,
-                            ),
-                          )
-                        : Icon(
-                            icon ?? _defaultIcon(),
-                            color: colors.foreground,
-                            size: AppSpacing.xl,
-                          ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(title, style: textTheme.titleMedium),
-                    const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      message,
-                      maxLines: 6,
-                      overflow: TextOverflow.ellipsis,
-                      style: textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.cardBackground,
+          borderRadius: AppRadii.card,
+          border: Border.all(color: colors.cardBorder, width: 1),
+        ),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (statusChip != null) ...[
+              Align(alignment: Alignment.centerLeft, child: statusChip!),
+              const SizedBox(height: AppSpacing.sm),
             ],
-          ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ExcludeSemantics(
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: colors.iconBackground,
+                      borderRadius: AppRadii.badge,
+                    ),
+                    child: Center(
+                      child: isLoading
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                color: colors.iconForeground,
+                                strokeWidth: 2.2,
+                              ),
+                            )
+                          : Icon(
+                              icon ?? _defaultIcon(),
+                              color: colors.iconForeground,
+                              size: 20,
+                            ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        title,
+                        style: textTheme.titleMedium?.copyWith(
+                          color: colors.titleColor,
+                        ),
+                      ),
+                      if (categoryTag != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          categoryTag!,
+                          style: textTheme.labelSmall?.copyWith(
+                            color: colors.tagColor,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              message,
+              maxLines: 6,
+              overflow: TextOverflow.ellipsis,
+              style: textTheme.bodyMedium?.copyWith(
+                color: colors.bodyColor,
+              ),
+            ),
+            if (action != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              action!,
+            ],
+          ],
         ),
       ),
     );
@@ -98,27 +140,57 @@ class NexoraStatePanel extends StatelessWidget {
         return Icons.info_outline_rounded;
       case NexoraStateTone.success:
         return Icons.check_circle_outline_rounded;
+      case NexoraStateTone.warning:
+        return Icons.warning_amber_rounded;
       case NexoraStateTone.error:
         return Icons.error_outline_rounded;
     }
   }
 
-  _PanelColors _panelColors(ColorScheme colorScheme) {
+  _PanelColors _panelColors(
+    ColorScheme colorScheme,
+    NexoraSemanticColors semantic,
+  ) {
     switch (tone) {
       case NexoraStateTone.neutral:
         return _PanelColors(
-          background: colorScheme.surfaceContainerHigh,
-          foreground: colorScheme.primary,
+          cardBackground: colorScheme.surfaceContainerLow,
+          cardBorder: semantic.hairlineBorder,
+          iconBackground: colorScheme.surfaceContainerHigh,
+          iconForeground: colorScheme.onSurface,
+          titleColor: colorScheme.onSurface,
+          tagColor: colorScheme.onSurfaceVariant,
+          bodyColor: colorScheme.onSurfaceVariant,
         );
       case NexoraStateTone.success:
         return _PanelColors(
-          background: colorScheme.tertiaryContainer,
-          foreground: colorScheme.onTertiaryContainer,
+          cardBackground: semantic.successContainer,
+          cardBorder: semantic.successBorder,
+          iconBackground: semantic.success,
+          iconForeground: semantic.onSuccess,
+          titleColor: semantic.onSuccessContainer,
+          tagColor: semantic.success,
+          bodyColor: semantic.onSuccessContainer,
+        );
+      case NexoraStateTone.warning:
+        return _PanelColors(
+          cardBackground: semantic.warningContainer,
+          cardBorder: semantic.warningBorder,
+          iconBackground: semantic.warning,
+          iconForeground: semantic.onWarning,
+          titleColor: semantic.warningTitle,
+          tagColor: semantic.warningTitle,
+          bodyColor: semantic.onWarningContainer,
         );
       case NexoraStateTone.error:
         return _PanelColors(
-          background: colorScheme.errorContainer,
-          foreground: colorScheme.onErrorContainer,
+          cardBackground: colorScheme.errorContainer,
+          cardBorder: colorScheme.error.withAlpha(160),
+          iconBackground: colorScheme.error,
+          iconForeground: colorScheme.onError,
+          titleColor: colorScheme.onErrorContainer,
+          tagColor: colorScheme.error,
+          bodyColor: colorScheme.onErrorContainer,
         );
     }
   }
@@ -126,10 +198,20 @@ class NexoraStatePanel extends StatelessWidget {
 
 class _PanelColors {
   const _PanelColors({
-    required this.background,
-    required this.foreground,
+    required this.cardBackground,
+    required this.cardBorder,
+    required this.iconBackground,
+    required this.iconForeground,
+    required this.titleColor,
+    required this.tagColor,
+    required this.bodyColor,
   });
 
-  final Color background;
-  final Color foreground;
+  final Color cardBackground;
+  final Color cardBorder;
+  final Color iconBackground;
+  final Color iconForeground;
+  final Color titleColor;
+  final Color tagColor;
+  final Color bodyColor;
 }

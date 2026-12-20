@@ -10,6 +10,10 @@ T = TypeVar("T")
 class APIErrorPayload(BaseModel):
     code: str = Field(..., min_length=1)
     details: str = Field(..., min_length=1)
+    platform: str | None = None
+    action_hint: str | None = None
+    category: str | None = None
+    authenticated: bool | None = None
 
 
 class APIResponse(BaseModel, Generic[T]):
@@ -29,11 +33,22 @@ class APIResponse(BaseModel, Generic[T]):
         message: str,
         code: str,
         details: str,
+        platform: str | None = None,
+        action_hint: str | None = None,
+        category: str | None = None,
+        authenticated: bool | None = None,
         data: T | None = None,
     ) -> "APIResponse[T]":
         return cls(
             success=False,
             message=message,
             data=data,
-            error=APIErrorPayload(code=code, details=details),
+            error=APIErrorPayload(
+                code=code,
+                details=details,
+                platform=platform,
+                action_hint=action_hint,
+                category=category,
+                authenticated=authenticated,
+            ),
         )

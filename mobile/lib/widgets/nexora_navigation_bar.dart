@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
 
 class NexoraNavigationBar extends StatelessWidget {
@@ -7,63 +8,142 @@ class NexoraNavigationBar extends StatelessWidget {
     super.key,
     required this.selectedIndex,
     required this.onDestinationSelected,
+    this.activeDownloadCount = 0,
   }) : assert(selectedIndex >= 0 && selectedIndex < _labels.length);
 
   static const downloadIndex = 0;
   static const downloadsIndex = 1;
   static const historyIndex = 2;
   static const settingsIndex = 3;
-  static const _downloadLabel = 'Download';
-  static const _downloadsLabel = 'Downloads';
-  static const _historyLabel = 'History';
-  static const _settingsLabel = 'Settings';
+
   static const _labels = <String>[
-    _downloadLabel,
-    _downloadsLabel,
-    _historyLabel,
-    _settingsLabel,
+    'Home',
+    'Downloads',
+    'History',
+    'Settings',
   ];
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
+  final int activeDownloadCount;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final semantic = NexoraSemanticColors.of(context);
 
     return SafeArea(
       top: false,
-      child: Material(
-        color: colorScheme.surface,
-        elevation: 2,
-        shadowColor: colorScheme.shadow.withAlpha(12),
-        borderRadius: AppRadii.navigation,
-        clipBehavior: Clip.antiAlias,
-        child: NavigationBar(
-          selectedIndex: selectedIndex,
-          onDestinationSelected: onDestinationSelected,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home_rounded),
-              label: _downloadLabel,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colorScheme.surfaceContainerLowest,
+          border: Border(
+            top: BorderSide(color: semantic.hairlineBorder, width: 1),
+          ),
+        ),
+        child: SizedBox(
+          height: AppSizes.navigationHeight,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              _NavIconItem(
+                label: _labels[0],
+                selected: selectedIndex == downloadIndex,
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                onTap: () => onDestinationSelected(downloadIndex),
+              ),
+              _NavIconItem(
+                label: _labels[1],
+                selected: selectedIndex == downloadsIndex,
+                icon: Icons.downloading_outlined,
+                selectedIcon: Icons.downloading_rounded,
+                badgeCount: activeDownloadCount,
+                onTap: () => onDestinationSelected(downloadsIndex),
+              ),
+              _NavIconItem(
+                label: _labels[2],
+                selected: selectedIndex == historyIndex,
+                icon: Icons.history_outlined,
+                selectedIcon: Icons.history_rounded,
+                onTap: () => onDestinationSelected(historyIndex),
+              ),
+              _NavIconItem(
+                label: _labels[3],
+                selected: selectedIndex == settingsIndex,
+                icon: Icons.tune_outlined,
+                selectedIcon: Icons.tune_rounded,
+                onTap: () => onDestinationSelected(settingsIndex),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavIconItem extends StatelessWidget {
+  const _NavIconItem({
+    required this.label,
+    required this.selected,
+    required this.icon,
+    required this.selectedIcon,
+    required this.onTap,
+    this.badgeCount = 0,
+  });
+
+  final String label;
+  final bool selected;
+  final IconData icon;
+  final IconData selectedIcon;
+  final VoidCallback onTap;
+  final int badgeCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final iconColor =
+        selected ? colorScheme.onPrimaryContainer : colorScheme.onSurfaceVariant;
+    final iconWidget = Icon(
+      selected ? selectedIcon : icon,
+      color: iconColor,
+      size: 23,
+    );
+
+    final badgedIcon = badgeCount > 0
+        ? Badge.count(
+            count: badgeCount,
+            backgroundColor: colorScheme.primary,
+            textColor: colorScheme.onPrimary,
+            child: iconWidget,
+          )
+        : Badge.count(
+            count: 0,
+            isLabelVisible: false,
+            child: iconWidget,
+          );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Tooltip(
+        message: label,
+        child: InkResponse(
+          onTap: onTap,
+          radius: 28,
+          child: AnimatedContainer(
+            duration: AppDurations.short,
+            curve: Curves.easeOutCubic,
+            width: 52,
+            height: 36,
+            decoration: BoxDecoration(
+              color: selected ? colorScheme.primaryContainer : Colors.transparent,
+              borderRadius: AppRadii.navIndicator,
             ),
-            NavigationDestination(
-              icon: Icon(Icons.downloading_outlined),
-              selectedIcon: Icon(Icons.downloading_rounded),
-              label: _downloadsLabel,
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.history_outlined),
-              selectedIcon: Icon(Icons.history_rounded),
-              label: _historyLabel,
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings_rounded),
-              label: _settingsLabel,
-            ),
-          ],
+            child: Center(child: badgedIcon),
+          ),
         ),
       ),
     );

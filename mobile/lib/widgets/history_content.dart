@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/theme/app_theme.dart';
 import '../core/theme/app_tokens.dart';
 import '../models/download_history_item.dart';
 import '../models/media_download_type.dart';
@@ -10,10 +11,13 @@ import '../models/media_metadata.dart';
 import '../providers/history_provider.dart';
 import '../repositories/media_repository.dart';
 import '../services/device_file_service.dart';
+import '../utils/platform_display.dart';
+import 'download_progress_status.dart';
 import 'media_card_parts.dart';
-import 'nexora_brand.dart';
+import 'nexora_button.dart';
 import 'nexora_floating_notification.dart';
 import 'nexora_state_panel.dart';
+import 'platform_brand_icon.dart';
 
 class HistoryContent extends ConsumerStatefulWidget {
   const HistoryContent({super.key});
@@ -29,6 +33,7 @@ class _HistoryContentState extends ConsumerState<HistoryContent> {
   List<DownloadHistoryItem> _visibleDownloads = const [];
   var _searchQuery = '';
   var _mediaFilter = _HistoryMediaFilter.all;
+  String? _platformFilter;
   var _sortOrder = _HistorySortOrder.newestFirst;
 
   @override
@@ -43,15 +48,23 @@ class _HistoryContentState extends ConsumerState<HistoryContent> {
     final historyState = ref.watch(downloadHistoryProvider);
     final historyController = ref.read(downloadHistoryProvider.notifier);
     final textTheme = Theme.of(context).textTheme;
+    final loadedDownloads = historyState.valueOrNull;
+    if (loadedDownloads != null) {
+      _replaceSourceDownloads(loadedDownloads);
+    }
+    final availablePlatforms = _extractAvailablePlatforms(_sourceDownloads);
     final header = _HistoryHeader(
       textTheme: textTheme,
       searchController: _searchController,
       searchQuery: _searchQuery,
       selectedFilter: _mediaFilter,
+      availablePlatforms: availablePlatforms,
+      selectedPlatform: _platformFilter,
       selectedSortOrder: _sortOrder,
       onSearchChanged: _onSearchChanged,
       onClearSearch: _clearSearch,
       onFilterSelected: _setMediaFilter,
+      onPlatformSelected: _setPlatformFilter,
       onSortSelected: _setSortOrder,
     );
 
@@ -135,6 +148,28 @@ class _HistoryContentState extends ConsumerState<HistoryContent> {
     });
   }
 
+  void _setPlatformFilter(String? platform) {
+    if (platform == _platformFilter) {
+      return;
+    }
+    setState(() {
+      _platformFilter = platform;
+      _rebuildVisibleDownloads();
+    });
+  }
+
+  List<String> _extractAvailablePlatforms(List<DownloadHistoryItem> downloads) {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final item in downloads) {
+      final raw = item.platform?.trim().toLowerCase();
+      if (raw != null && raw.isNotEmpty && seen.add(raw)) {
+        result.add(raw);
+      }
+    }
+    return result;
+  }
+
   void _setSortOrder(_HistorySortOrder sortOrder) {
     if (sortOrder == _sortOrder) {
       return;
@@ -150,6 +185,12 @@ class _HistoryContentState extends ConsumerState<HistoryContent> {
       return;
     }
     _sourceDownloads = downloads;
+    if (_platformFilter != null &&
+        !downloads.any(
+          (item) => item.platform?.trim().toLowerCase() == _platformFilter,
+        )) {
+      _platformFilter = null;
+    }
     _rebuildVisibleDownloads();
   }
 
@@ -157,6 +198,7 @@ class _HistoryContentState extends ConsumerState<HistoryContent> {
     _visibleDownloads = _HistoryViewPipeline(
       query: _searchQuery,
       mediaFilter: _mediaFilter,
+      platformFilter: _platformFilter,
       sortOrder: _sortOrder,
     ).apply(_sourceDownloads);
   }
@@ -218,10 +260,13 @@ class _HistoryHeader extends StatelessWidget {
     required this.searchController,
     required this.searchQuery,
     required this.selectedFilter,
+    required this.availablePlatforms,
+    required this.selectedPlatform,
     required this.selectedSortOrder,
     required this.onSearchChanged,
     required this.onClearSearch,
     required this.onFilterSelected,
+    required this.onPlatformSelected,
     required this.onSortSelected,
   });
 
@@ -229,71 +274,75 @@ class _HistoryHeader extends StatelessWidget {
   final TextEditingController searchController;
   final String searchQuery;
   final _HistoryMediaFilter selectedFilter;
+  final List<String> availablePlatforms;
+  final String? selectedPlatform;
   final _HistorySortOrder selectedSortOrder;
   final ValueChanged<String> onSearchChanged;
   final VoidCallback onClearSearch;
   final ValueChanged<_HistoryMediaFilter> onFilterSelected;
+  final ValueChanged<String?> onPlatformSelected;
   final ValueChanged<_HistorySortOrder> onSortSelected;
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final semantic = NexoraSemanticColors.of(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: AppSpacing.md),
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: NexoraBrand(),
+        const SizedBox(height: AppSpacing.lg),
+        Text(
+          'History',
+          style: textTheme.headlineMedium,
         ),
-        const SizedBox(height: AppSpacing.xxl),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Recent Downloads',
-                style: textTheme.headlineMedium,
+        const SizedBox(height: AppSpacing.xxs),
+        Text(
+          'Saved downloads and platform filters.',
+          style: textTheme.bodyMedium?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        SizedBox(
+          height: AppSizes.buttonMd,
+          child: TextField(
+            controller: searchController,
+            onChanged: onSearchChanged,
+            textInputAction: TextInputAction.search,
+            style: textTheme.bodyMedium,
+            decoration: InputDecoration(
+              hintText: 'Search downloads...',
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: 10,
+              ),
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              suffixIcon: searchQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: onClearSearch,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: AppRadii.input,
+                borderSide: BorderSide(color: semantic.hairlineBorder, width: 1),
               ),
             ),
-            PopupMenuButton<_HistorySortOrder>(
-              tooltip: 'Sort history',
-              icon: const Icon(Icons.sort_rounded),
-              initialValue: selectedSortOrder,
-              onSelected: onSortSelected,
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: _HistorySortOrder.newestFirst,
-                  child: Text('Newest first'),
-                ),
-                PopupMenuItem(
-                  value: _HistorySortOrder.oldestFirst,
-                  child: Text('Oldest first'),
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
-        const SizedBox(height: AppSpacing.lg),
-        SearchBar(
-          controller: searchController,
-          hintText: 'Search downloads...',
-          leading: const Icon(Icons.search_rounded),
-          trailing: searchQuery.isEmpty
-              ? null
-              : [
-                  IconButton(
-                    tooltip: 'Clear search',
-                    onPressed: onClearSearch,
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-          onChanged: onSearchChanged,
-        ),
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: AppSpacing.sm),
         _HistoryFilterBar(
           selectedFilter: selectedFilter,
+          availablePlatforms: availablePlatforms,
+          selectedPlatform: selectedPlatform,
+          selectedSortOrder: selectedSortOrder,
           onSelected: onFilterSelected,
+          onPlatformSelected: onPlatformSelected,
+          onSortSelected: onSortSelected,
         ),
-        const SizedBox(height: AppSpacing.xl),
+        const SizedBox(height: AppSpacing.md),
       ],
     );
   }
@@ -400,11 +449,13 @@ class _HistoryViewPipeline {
     required this.query,
     required this.mediaFilter,
     required this.sortOrder,
+    this.platformFilter,
   });
 
   final String query;
   final _HistoryMediaFilter mediaFilter;
   final _HistorySortOrder sortOrder;
+  final String? platformFilter;
 
   List<DownloadHistoryItem> apply(List<DownloadHistoryItem> downloads) {
     final normalizedQuery = query.trim().toLowerCase();
@@ -416,11 +467,19 @@ class _HistoryViewPipeline {
           ];
     final filtered = [
       for (final download in searched)
-        if (_matchesMediaFilter(download)) download,
+        if (_matchesMediaFilter(download) && _matchesPlatformFilter(download))
+          download,
     ];
     final sorted = List<DownloadHistoryItem>.of(filtered);
     sorted.sort(_compareByCreatedAt);
     return sorted;
+  }
+
+  bool _matchesPlatformFilter(DownloadHistoryItem download) {
+    if (platformFilter == null) {
+      return true;
+    }
+    return download.platform?.trim().toLowerCase() == platformFilter;
   }
 
   bool _matchesMediaFilter(DownloadHistoryItem download) {
@@ -432,10 +491,22 @@ class _HistoryViewPipeline {
   }
 
   bool _matchesSearch(DownloadHistoryItem download, String query) {
-    // The current local history schema persists the title only. Keep matching
-    // centralized so future persisted uploader or source URL fields can join
-    // this local-only filter without changing the History UI.
-    return download.title.toLowerCase().contains(query);
+    if (download.title.toLowerCase().contains(query)) {
+      return true;
+    }
+    final uploader = download.uploader?.toLowerCase();
+    if (uploader != null && uploader.contains(query)) {
+      return true;
+    }
+    final platform = download.platform?.toLowerCase();
+    if (platform != null &&
+        (platform.contains(query) ||
+            formatPlatformDisplayName(platform)
+                .toLowerCase()
+                .contains(query))) {
+      return true;
+    }
+    return false;
   }
 
   int _compareByCreatedAt(DownloadHistoryItem left, DownloadHistoryItem right) {
@@ -449,29 +520,215 @@ class _HistoryViewPipeline {
 class _HistoryFilterBar extends StatelessWidget {
   const _HistoryFilterBar({
     required this.selectedFilter,
+    required this.availablePlatforms,
+    required this.selectedPlatform,
+    required this.selectedSortOrder,
     required this.onSelected,
+    required this.onPlatformSelected,
+    required this.onSortSelected,
   });
 
   final _HistoryMediaFilter selectedFilter;
+  final List<String> availablePlatforms;
+  final String? selectedPlatform;
+  final _HistorySortOrder selectedSortOrder;
   final ValueChanged<_HistoryMediaFilter> onSelected;
+  final ValueChanged<String?> onPlatformSelected;
+  final ValueChanged<_HistorySortOrder> onSortSelected;
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final filter in _HistoryMediaFilter.values) ...[
-            ChoiceChip(
-              label: Text(_historyFilterLabel(filter)),
-              selected: selectedFilter == filter,
-              onSelected: (_) => onSelected(filter),
-              showCheckmark: false,
+    final colorScheme = Theme.of(context).colorScheme;
+    final semantic = NexoraSemanticColors.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _HistoryMediaFilter.values.length; i++) ...[
+                      _FilterPill(
+                        label: _historyFilterLabel(_HistoryMediaFilter.values[i]),
+                        selected: selectedFilter == _HistoryMediaFilter.values[i],
+                        onTap: () => onSelected(_HistoryMediaFilter.values[i]),
+                      ),
+                      if (i != _HistoryMediaFilter.values.length - 1)
+                        const SizedBox(width: 6),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            if (filter != _HistoryMediaFilter.values.last)
-              const SizedBox(width: AppSpacing.sm),
+            const SizedBox(width: AppSpacing.xs),
+            Container(
+              height: 34,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: colorScheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: semantic.hairlineBorder, width: 1),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _SortSegment(
+                    label: 'Newest',
+                    selected: selectedSortOrder == _HistorySortOrder.newestFirst,
+                    onTap: () => onSortSelected(_HistorySortOrder.newestFirst),
+                  ),
+                  _SortSegment(
+                    label: 'Oldest',
+                    selected: selectedSortOrder == _HistorySortOrder.oldestFirst,
+                    onTap: () => onSortSelected(_HistorySortOrder.oldestFirst),
+                  ),
+                ],
+              ),
+            ),
           ],
+        ),
+        if (availablePlatforms.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _FilterPill(
+                  label: 'All Platforms',
+                  selected: selectedPlatform == null,
+                  onTap: () => onPlatformSelected(null),
+                ),
+                for (final platform in availablePlatforms) ...[
+                  const SizedBox(width: 6),
+                  _FilterPill(
+                    label: formatPlatformDisplayName(platform),
+                    platformIconId: platform,
+                    selected: selectedPlatform == platform,
+                    onTap: () => onPlatformSelected(
+                      selectedPlatform == platform ? null : platform,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
+      ],
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.platformIconId,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? platformIconId;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final semantic = NexoraSemanticColors.of(context);
+    final foreground =
+        selected ? colorScheme.onPrimary : colorScheme.onSurfaceVariant;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: selected
+                ? colorScheme.primary
+                : colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? colorScheme.primary : semantic.hairlineBorder,
+              width: 1,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (platformIconId != null) ...[
+                PlatformBrandIcon(
+                  platform: platformIconId!,
+                  size: 13,
+                  color: foreground,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Text(
+                label,
+                style: textTheme.labelMedium?.copyWith(
+                  color: foreground,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SortSegment extends StatelessWidget {
+  const _SortSegment({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Sort $label',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? colorScheme.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            label,
+            style: textTheme.labelSmall?.copyWith(
+              color: selected
+                  ? colorScheme.onPrimaryContainer
+                  : colorScheme.onSurfaceVariant,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -500,12 +757,6 @@ class _HistoryDeleteDialogState extends State<_HistoryDeleteDialog> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-    final actionStyle = FilledButton.styleFrom(
-      minimumSize: const Size(0, AppSizes.touchTarget),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      textStyle: textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
-    );
 
     return AlertDialog(
       icon: Icon(Icons.delete_outline_rounded, color: colorScheme.error),
@@ -539,22 +790,14 @@ class _HistoryDeleteDialogState extends State<_HistoryDeleteDialog> {
         ),
       ),
       actions: [
-        FilledButton(
+        OutlinedButton(
           onPressed: () => Navigator.of(context).pop(),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(
-              colorScheme.surfaceContainerHigh,
-            ),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onSurface),
-          ),
+          style: NexoraDialogButtonStyles.secondary(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_selectedOption),
-          style: actionStyle.copyWith(
-            backgroundColor: WidgetStatePropertyAll(colorScheme.error),
-            foregroundColor: WidgetStatePropertyAll(colorScheme.onError),
-          ),
+          style: NexoraDialogButtonStyles.destructive(context),
           child: const Text('Delete'),
         ),
       ],
@@ -633,67 +876,82 @@ class _HistoryDownloadCardState extends ConsumerState<_HistoryDownloadCard> {
       child: InkWell(
         onTap: isFileAvailable ? widget.onOpen : null,
         borderRadius: AppRadii.card,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            NexoraMediaThumbnail(
-              metadata: _thumbnailMetadata(widget.download),
-              mediaType: widget.download.mediaType,
-            ),
-            Padding(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(
+                  SizedBox(
+                    width: AppSizes.compactCoverWidth,
+                    height: AppSizes.compactCoverHeight,
+                    child: NexoraMediaThumbnail(
+                      metadata: _thumbnailMetadata(widget.download),
+                      mediaType: widget.download.mediaType,
+                      compact: true,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
                           widget.download.title,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: textTheme.titleLarge,
+                          style: textTheme.titleMedium,
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove from history',
-                        color: Theme.of(context).colorScheme.error,
-                        onPressed: widget.onDelete,
-                        icon: const Icon(Icons.delete_outline_rounded),
-                      ),
-                    ],
+                        const SizedBox(height: AppSpacing.xxs),
+                        Text(
+                          [
+                            if (widget.download.platform != null)
+                              formatPlatformDisplayName(
+                                widget.download.platform!,
+                              ),
+                            if (qualityLabel != null &&
+                                qualityLabel != mediaTypeLabel)
+                              qualityLabel,
+                            mediaTypeLabel,
+                            if (formatByteCount(
+                                    widget.download.fileSizeBytes) !=
+                                null)
+                              formatByteCount(widget.download.fileSizeBytes)!,
+                          ].join(' \u2022 '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: AppSpacing.md),
-                  const Divider(),
-                  const SizedBox(height: AppSpacing.sm),
-                  Wrap(
-                    spacing: AppSpacing.xs,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      MediaBadge(
-                        label: mediaTypeLabel,
-                        tone: MediaBadgeTone.neutral,
-                      ),
-                      if (qualityLabel != null && qualityLabel != mediaTypeLabel)
-                        MediaBadge(label: qualityLabel),
-                      const MediaBadge(
-                        label: 'Completed',
-                        tone: MediaBadgeTone.success,
-                        icon: Icons.check_circle_rounded,
-                      ),
-                      if (isFileMissing)
-                        const MediaBadge(
-                          label: 'File Missing',
-                          tone: MediaBadgeTone.error,
-                          icon: Icons.error_outline_rounded,
-                        ),
-                    ],
+                  IconButton(
+                    tooltip: 'Remove from history',
+                    color: Theme.of(context).colorScheme.error,
+                    onPressed: widget.onDelete,
+                    icon: const Icon(Icons.delete_outline_rounded),
                   ),
                 ],
               ),
-            ),
-          ],
+              if (isFileMissing) ...[
+                const SizedBox(height: AppSpacing.xs),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: MediaBadge(
+                    label: 'File Missing',
+                    tone: MediaBadgeTone.error,
+                    icon: Icons.error_outline_rounded,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

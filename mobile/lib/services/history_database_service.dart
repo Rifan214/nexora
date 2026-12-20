@@ -16,7 +16,7 @@ final historyDatabaseServiceProvider = Provider<HistoryDatabaseService>((ref) {
 
 class HistoryDatabaseService {
   static const _databaseName = 'nexora_history.db';
-  static const _databaseVersion = 1;
+  static const _databaseVersion = 2;
   static const _tableName = 'download_history';
 
   Database? _database;
@@ -77,9 +77,31 @@ class HistoryDatabaseService {
             selected_quality TEXT,
             local_file_path TEXT NOT NULL UNIQUE,
             created_at INTEGER NOT NULL,
-            duration_seconds INTEGER
+            duration_seconds INTEGER,
+            platform TEXT,
+            uploader TEXT,
+            source_url TEXT,
+            file_size_bytes INTEGER
           )
         ''');
+      },
+      onUpgrade: (database, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          for (final columnDef in const [
+            'platform TEXT',
+            'uploader TEXT',
+            'source_url TEXT',
+            'file_size_bytes INTEGER',
+          ]) {
+            try {
+              await database.execute(
+                'ALTER TABLE $_tableName ADD COLUMN $columnDef',
+              );
+            } catch (_) {
+              // Column already exists.
+            }
+          }
+        }
       },
     );
     _database = database;

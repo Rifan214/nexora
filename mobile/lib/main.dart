@@ -16,12 +16,13 @@ class NexoraApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(appRouterProvider);
     final themeMode = ref.watch(themeModeProvider);
+    final accentPalette = ref.watch(accentPaletteProvider);
 
     return MaterialApp.router(
       title: 'Nexora',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
+      theme: AppTheme.lightFor(accentPalette),
+      darkTheme: AppTheme.darkFor(accentPalette),
       themeMode: themeMode,
       routerConfig: router,
     );

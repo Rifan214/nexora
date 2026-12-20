@@ -103,7 +103,7 @@ void main() {
       await tester.pumpWidget(createTestWidget());
       await tester.pumpAndSettle();
 
-      expect(find.text('Instagram Cookie Authentication'), findsOneWidget);
+      expect(find.text('Import Instagram Session'), findsOneWidget);
       expect(find.byKey(const Key('instagram_import_file_button')), findsOneWidget);
       expect(find.byKey(const Key('instagram_cookie_text_field')), findsOneWidget);
       expect(find.byKey(const Key('instagram_sessionid_field')), findsOneWidget);
@@ -117,10 +117,16 @@ void main() {
       await tester.pumpAndSettle();
 
       final sessionidField = tester.widget<TextField>(
-        find.byKey(const Key('instagram_sessionid_field')),
+        find.descendant(
+          of: find.byKey(const Key('instagram_sessionid_field')),
+          matching: find.byType(TextField),
+        ),
       );
       final dsUserIdField = tester.widget<TextField>(
-        find.byKey(const Key('instagram_ds_user_id_field')),
+        find.descendant(
+          of: find.byKey(const Key('instagram_ds_user_id_field')),
+          matching: find.byType(TextField),
+        ),
       );
 
       expect(sessionidField.obscureText, isTrue);
@@ -136,7 +142,10 @@ void main() {
       await tester.pumpAndSettle();
 
       var sessionidField = tester.widget<TextField>(
-        find.byKey(const Key('instagram_sessionid_field')),
+        find.descendant(
+          of: find.byKey(const Key('instagram_sessionid_field')),
+          matching: find.byType(TextField),
+        ),
       );
       expect(sessionidField.obscureText, isFalse);
 
@@ -145,7 +154,10 @@ void main() {
       await tester.pumpAndSettle();
 
       sessionidField = tester.widget<TextField>(
-        find.byKey(const Key('instagram_sessionid_field')),
+        find.descendant(
+          of: find.byKey(const Key('instagram_sessionid_field')),
+          matching: find.byType(TextField),
+        ),
       );
       expect(sessionidField.obscureText, isTrue);
     });
@@ -290,7 +302,7 @@ void main() {
       expect(layoutErrors, isEmpty);
 
       // Verify title and input sections are rendered
-      expect(find.text('Instagram Cookie Authentication'), findsOneWidget);
+      expect(find.text('Import Instagram Session'), findsOneWidget);
       expect(find.byKey(const Key('instagram_import_file_button')), findsOneWidget);
       expect(find.byKey(const Key('instagram_cookie_text_field')), findsOneWidget);
       expect(find.byKey(const Key('instagram_sessionid_field')), findsOneWidget);
@@ -314,7 +326,7 @@ void main() {
       await tester.tap(cancelButton);
       await tester.pumpAndSettle();
 
-      expect(find.text('Instagram Cookie Authentication'), findsNothing);
+      expect(find.text('Import Instagram Session'), findsNothing);
     });
 
     testWidgets('10. Regression: dialog layout remains valid on narrow screen without horizontal overflow', (tester) async {
@@ -351,7 +363,7 @@ void main() {
       await tester.tap(find.byKey(const Key('open_dialog_button_narrow')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Instagram Cookie Authentication'), findsOneWidget);
+      expect(find.text('Import Instagram Session'), findsOneWidget);
       expect(find.byKey(const Key('instagram_cancel_button')), findsOneWidget);
       expect(find.byKey(const Key('instagram_connect_button')), findsOneWidget);
 

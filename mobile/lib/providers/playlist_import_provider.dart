@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/network/api_exception.dart';
+import '../core/network/platform_auth_headers.dart';
 import '../models/playlist_import_session.dart';
 import '../repositories/media_repository.dart';
 
@@ -36,7 +37,10 @@ class PlaylistImportController extends Notifier<PlaylistImportSessionState> {
     final requestId = ++_previewRequestId;
     state = state.copyWith(isLoading: true, errorMessage: null);
     try {
-      final playlist = await ref.read(mediaRepositoryProvider).getPlaylistInfo(url);
+      final authHeaders = buildAuthHeadersForUrl(ref, url);
+      final playlist = await ref
+          .read(mediaRepositoryProvider)
+          .getPlaylistInfo(url, headers: authHeaders);
       if (requestId != _previewRequestId) {
         return;
       }
@@ -50,6 +54,11 @@ class PlaylistImportController extends Notifier<PlaylistImportSessionState> {
       );
     } on ApiException catch (error) {
       if (requestId == _previewRequestId) {
+        await handleSessionInvalidationForUrl(
+          ref,
+          url,
+          message: error.message,
+        );
         state = state.copyWith(errorMessage: error.message);
       }
     } catch (_) {

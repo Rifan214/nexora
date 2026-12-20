@@ -7,6 +7,11 @@ class JobUpdate {
     required this.progress,
     this.downloadUrl,
     this.error,
+    this.stage,
+    this.downloadedBytes,
+    this.totalBytes,
+    this.speedBps,
+    this.etaSeconds,
   });
 
   final String jobId;
@@ -14,6 +19,11 @@ class JobUpdate {
   final int progress;
   final String? downloadUrl;
   final String? error;
+  final String? stage;
+  final int? downloadedBytes;
+  final int? totalBytes;
+  final double? speedBps;
+  final int? etaSeconds;
 
   bool get isCompleted => status == 'completed';
   bool get isFailed => status == 'failed';
@@ -35,7 +45,39 @@ class JobUpdate {
       progress: _readProgress(json['progress']),
       downloadUrl: _readOptionalString(json['download_url']),
       error: _readOptionalString(json['error'] ?? json['error_message']),
+      stage: _readOptionalString(json['stage'])?.toLowerCase(),
+      downloadedBytes: _readOptionalInt(json['downloaded_bytes']),
+      totalBytes: _readOptionalInt(json['total_bytes']),
+      speedBps: _readOptionalDouble(json['speed_bps']),
+      etaSeconds: _readOptionalInt(json['eta_seconds']),
     );
+  }
+
+  static int? _readOptionalInt(Object? value) {
+    if (value == null) return null;
+    if (value is int) return value >= 0 ? value : null;
+    if (value is num) {
+      final rounded = value.round();
+      return rounded >= 0 ? rounded : null;
+    }
+    if (value is String) {
+      final parsed = int.tryParse(value.trim());
+      return parsed != null && parsed >= 0 ? parsed : null;
+    }
+    return null;
+  }
+
+  static double? _readOptionalDouble(Object? value) {
+    if (value == null) return null;
+    if (value is num) {
+      final val = value.toDouble();
+      return val >= 0 ? val : null;
+    }
+    if (value is String) {
+      final parsed = double.tryParse(value.trim());
+      return parsed != null && parsed >= 0 ? parsed : null;
+    }
+    return null;
   }
 
   static String _readString(Object? value) {

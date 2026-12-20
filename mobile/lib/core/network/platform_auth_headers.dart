@@ -4,28 +4,46 @@ import '../../providers/instagram_auth_provider.dart';
 import '../../providers/tiktok_auth_provider.dart';
 import '../../providers/x_auth_provider.dart';
 
+const Set<String> _xHostnames = {
+  'x.com',
+  'www.x.com',
+  'm.x.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'm.twitter.com',
+  'mobile.twitter.com',
+};
+
 bool isXUrl(String url) {
   final uri = Uri.tryParse(url.trim());
   final host = uri?.host.toLowerCase() ?? '';
-  return host == 'twitter.com' ||
-      host.endsWith('.twitter.com') ||
-      host == 'x.com' ||
-      host.endsWith('.x.com');
+  return _xHostnames.contains(host);
 }
 
 bool isTikTokUrl(String url) {
   final uri = Uri.tryParse(url.trim());
   final host = uri?.host.toLowerCase() ?? '';
-  return host == 'tiktok.com' ||
-      host.endsWith('.tiktok.com') ||
-      host == 'vxtiktok.com' ||
-      host.endsWith('.vxtiktok.com');
+  return host == 'tiktok.com' || host.endsWith('.tiktok.com');
 }
 
 bool isInstagramUrl(String url) {
   final uri = Uri.tryParse(url.trim());
   final host = uri?.host.toLowerCase() ?? '';
   return host == 'instagram.com' || host.endsWith('.instagram.com');
+}
+
+String? detectAuthPlatformForUrl(String url) {
+  if (isXUrl(url)) {
+    return 'twitter';
+  }
+  if (isTikTokUrl(url)) {
+    return 'tiktok';
+  }
+  if (isInstagramUrl(url)) {
+    return 'instagram';
+  }
+  return null;
 }
 
 bool isSessionInvalidationMessage(String message) {
@@ -62,11 +80,18 @@ Future<void> handleSessionInvalidationForUrl(
   Ref ref,
   String url, {
   required String message,
+  String? errorCode,
+  String? actionHint,
 }) async {
-  if (!isSessionInvalidationMessage(message)) {
+  final isReconnectHint = actionHint == 'reconnect_session' ||
+      errorCode == 'SESSION_EXPIRED' ||
+      errorCode == 'SESSION_INVALID' ||
+      errorCode == 'SESSION_NOT_FOUND';
+  if (!isReconnectHint && !isSessionInvalidationMessage(message)) {
     return;
   }
-  final isExpired = message.toLowerCase().contains('expired');
+  final isExpired =
+      errorCode == 'SESSION_EXPIRED' || message.toLowerCase().contains('expired');
   if (isXUrl(url)) {
     await ref
         .read(xAuthProvider.notifier)

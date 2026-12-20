@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme/app_tokens.dart';
+import '../utils/platform_display.dart';
 import '../models/batch_import.dart';
 import '../models/media_download_type.dart';
 import '../models/media_metadata.dart';
@@ -11,6 +12,8 @@ import '../providers/batch_import_provider.dart';
 import '../providers/playlist_import_provider.dart';
 import 'media_card_parts.dart';
 import 'media_format_chip.dart';
+import 'nexora_button.dart';
+import 'platform_cookie_import_dialog.dart';
 import 'playlist_import_sheet.dart';
 
 class BatchImportSheet extends ConsumerStatefulWidget {
@@ -33,6 +36,8 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
   final _urlController = TextEditingController();
   final _urlFocusNode = FocusNode();
   var _detectedUrlCount = 0;
+  var _invalidLineCount = 0;
+  List<String> _autoFixableUrls = const [];
   var _hasInput = false;
 
   @override
@@ -88,6 +93,9 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
                         controller: _urlController,
                         focusNode: _urlFocusNode,
                         detectedUrlCount: _detectedUrlCount,
+                        invalidLineCount: _invalidLineCount,
+                        autoFixableUrlCount: _autoFixableUrls.length,
+                        onAutoFix: _applyAutoFixUrls,
                         onAnalyze: !_hasInput
                             ? null
                             : () => unawaited(_validateAndAnalyze(batchController)),
@@ -96,6 +104,15 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
                         state: batchState,
                         onVideoSelected: batchController.selectVideoQuality,
                         onAudioSelected: batchController.selectAudioOption,
+                        onApplyBestVideo: batchController.applyBestVideoToAll,
+                        onApplyAudio: batchController.applyAudioToAll,
+                        onRecoverAuthAndRetry: (url, platform) => unawaited(
+                          _recoverAuthAndRetryItem(
+                            batchController,
+                            url,
+                            platform,
+                          ),
+                        ),
                         onRemove: batchController.removeItem,
                         onStartAll: () => unawaited(
                           _submitSelectedDownloads(batchController),
@@ -114,13 +131,49 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
     final validation =
         validateBatchUrlLines(_urlController.text.split(RegExp(r'\r?\n')));
     final detectedUrlCount = normalizeBatchUrls(validation.validUrls).length;
+    final invalidLineCount = validation.invalidUrls.length;
+    final autoFixableUrls = invalidLineCount > 0
+        ? extractCleanBatchUrls(_urlController.text)
+        : const <String>[];
     final hasInput = _urlController.text.trim().isNotEmpty;
-    if (_detectedUrlCount != detectedUrlCount || _hasInput != hasInput) {
+    if (_detectedUrlCount != detectedUrlCount ||
+        _invalidLineCount != invalidLineCount ||
+        _autoFixableUrls.length != autoFixableUrls.length ||
+        _hasInput != hasInput) {
       setState(() {
         _detectedUrlCount = detectedUrlCount;
+        _invalidLineCount = invalidLineCount;
+        _autoFixableUrls = autoFixableUrls;
         _hasInput = hasInput;
       });
+    } else {
+      _autoFixableUrls = autoFixableUrls;
     }
+  }
+
+  void _applyAutoFixUrls() {
+    final cleanedUrls = extractCleanBatchUrls(_urlController.text);
+    if (cleanedUrls.isEmpty) {
+      return;
+    }
+    final removedCount = _invalidLineCount;
+    final text = cleanedUrls.join('\n');
+    _urlController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cleaned $removedCount invalid line(s). ${cleanedUrls.length} valid URL(s) ready.',
+          ),
+        ),
+      );
   }
 
   void _clearBatch() {
@@ -133,11 +186,18 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
     final validation =
         validateBatchUrlLines(_urlController.text.split(RegExp(r'\r?\n')));
     if (validation.hasInvalidUrls) {
-      final shouldFocusInput = await _showInvalidUrlsDialog(
+      final cleanUrls = extractCleanBatchUrls(_urlController.text);
+      final action = await _showInvalidUrlsDialog(
         context,
         validation.invalidUrls,
+        autoFixableCount: cleanUrls.length,
       );
-      if (shouldFocusInput && mounted) {
+      if (!mounted) {
+        return;
+      }
+      if (action == _InvalidUrlsDialogAction.autoFix) {
+        _applyAutoFixUrls();
+      } else if (action == _InvalidUrlsDialogAction.editManually) {
         _urlFocusNode.requestFocus();
       }
       return;
@@ -163,6 +223,18 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
     );
   }
 
+  Future<void> _recoverAuthAndRetryItem(
+    BatchImportController controller,
+    String url,
+    String platform,
+  ) async {
+    final authenticated =
+        await showPlatformCookieImportDialog(context, platform);
+    if (authenticated == true && mounted) {
+      await controller.retryItemAnalysis(url);
+    }
+  }
+
   Future<void> _submitSelectedDownloads(
     BatchImportController controller,
   ) async {
@@ -176,42 +248,79 @@ class _BatchImportSheetState extends ConsumerState<BatchImportSheet> {
   }
 }
 
-Future<bool> _showInvalidUrlsDialog(
+enum _InvalidUrlsDialogAction {
+  close,
+  autoFix,
+  editManually,
+}
+
+Future<_InvalidUrlsDialogAction> _showInvalidUrlsDialog(
   BuildContext context,
-  List<BatchInvalidUrl> invalidUrls,
-) async {
-  return (await showDialog<bool>(
+  List<BatchInvalidUrl> invalidUrls, {
+  required int autoFixableCount,
+}) async {
+  final textTheme = Theme.of(context).textTheme;
+  final colorScheme = Theme.of(context).colorScheme;
+  final canAutoFix = autoFixableCount > 0;
+
+  return (await showDialog<_InvalidUrlsDialogAction>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           icon: const Icon(Icons.link_off_rounded),
           title: const Text('Invalid URLs detected'),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 240),
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: invalidUrls.length,
-              separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.xs),
-              itemBuilder: (context, index) {
-                final invalidUrl = invalidUrls[index];
-                return Text(
-                  'Line ${invalidUrl.lineNumber}: ${invalidUrl.value.trim()}',
-                );
-              },
-            ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                canAutoFix
+                    ? 'Auto-Fix removes ${invalidUrls.length} invalid line(s) and keeps $autoFixableCount valid URL(s).'
+                    : 'No valid HTTP/HTTPS URLs were found. Edit your input and try again.',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var index = 0; index < invalidUrls.length; index++) ...[
+                        if (index > 0) const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          'Line ${invalidUrls[index].lineNumber}: ${invalidUrls[index].value.trim()}',
+                          style: textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
+            OutlinedButton(
+              onPressed: () => Navigator.of(dialogContext)
+                  .pop(_InvalidUrlsDialogAction.close),
+              style: NexoraDialogButtonStyles.secondary(dialogContext),
               child: const Text('Close'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Fix URLs'),
+              onPressed: () => Navigator.of(dialogContext).pop(
+                canAutoFix
+                    ? _InvalidUrlsDialogAction.autoFix
+                    : _InvalidUrlsDialogAction.editManually,
+              ),
+              style: NexoraDialogButtonStyles.primary(dialogContext),
+              child: Text(canAutoFix ? 'Auto-Fix URLs' : 'Edit Input'),
             ),
           ],
         ),
       )) ??
-      false;
+      _InvalidUrlsDialogAction.close;
 }
 
 class _BatchSheetHeader extends StatelessWidget {
@@ -265,18 +374,30 @@ class _BatchInput extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.detectedUrlCount,
+    required this.invalidLineCount,
+    required this.autoFixableUrlCount,
+    required this.onAutoFix,
     required this.onAnalyze,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final int detectedUrlCount;
+  final int invalidLineCount;
+  final int autoFixableUrlCount;
+  final VoidCallback onAutoFix;
   final VoidCallback? onAnalyze;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final hasInvalidLines = invalidLineCount > 0;
+    final statusText = hasInvalidLines
+        ? (detectedUrlCount == 0 && autoFixableUrlCount > 0
+            ? '$autoFixableUrlCount extractable URLs • $invalidLineCount invalid lines'
+            : '$detectedUrlCount valid URLs • $invalidLineCount invalid lines')
+        : '$detectedUrlCount URLs detected';
 
     return SingleChildScrollView(
       padding: AppSpacing.pageHorizontal,
@@ -306,11 +427,42 @@ class _BatchInput extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.md),
-          Text(
-            '$detectedUrlCount URLs detected',
-            style: textTheme.labelLarge?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  statusText,
+                  style: textTheme.labelLarge?.copyWith(
+                    color: hasInvalidLines
+                        ? colorScheme.error
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (hasInvalidLines && autoFixableUrlCount > 0) ...[
+                const SizedBox(width: AppSpacing.sm),
+                OutlinedButton.icon(
+                  onPressed: onAutoFix,
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                  label: const Text('Auto-Fix'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, AppSizes.buttonSm),
+                    maximumSize: const Size(double.infinity, AppSizes.buttonSm),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                    ),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: AppRadii.button,
+                    ),
+                    textStyle: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: AppSpacing.xl),
           FilledButton.icon(
@@ -329,6 +481,9 @@ class _BatchResults extends StatelessWidget {
     required this.state,
     required this.onVideoSelected,
     required this.onAudioSelected,
+    required this.onApplyBestVideo,
+    required this.onApplyAudio,
+    required this.onRecoverAuthAndRetry,
     required this.onRemove,
     required this.onStartAll,
   });
@@ -336,6 +491,9 @@ class _BatchResults extends StatelessWidget {
   final BatchImportState state;
   final void Function(String url, VideoQuality quality) onVideoSelected;
   final void Function(String url, AudioOption option) onAudioSelected;
+  final VoidCallback onApplyBestVideo;
+  final VoidCallback onApplyAudio;
+  final void Function(String url, String platform) onRecoverAuthAndRetry;
   final ValueChanged<String> onRemove;
   final VoidCallback onStartAll;
 
@@ -343,10 +501,52 @@ class _BatchResults extends StatelessWidget {
   Widget build(BuildContext context) {
     final canStart =
         !state.isAnalyzing && !state.isSubmitting && state.selectedReadyCount > 0;
+    final hasReadyItems = state.items.any(
+      (item) => item.status == BatchImportItemStatus.ready,
+    );
+    final actionsEnabled = !state.isAnalyzing && !state.isSubmitting;
 
     return Column(
       children: [
         if (state.isAnalyzing) _BatchAnalysisProgress(state: state),
+        if (!state.isAnalyzing && hasReadyItems)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.xs,
+              AppSpacing.lg,
+              AppSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'Apply to all:',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ActionChip(
+                          avatar: const Icon(Icons.high_quality_rounded, size: 16),
+                          label: const Text('Best Video'),
+                          onPressed: actionsEnabled ? onApplyBestVideo : null,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        ActionChip(
+                          avatar: const Icon(Icons.audiotrack_rounded, size: 16),
+                          label: const Text('MP3 Audio'),
+                          onPressed: actionsEnabled ? onApplyAudio : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: ListView.separated(
             padding: AppSpacing.pageHorizontal,
@@ -354,12 +554,12 @@ class _BatchResults extends StatelessWidget {
             separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
             itemBuilder: (context, index) => _BatchResultCard(
               item: state.items[index],
-              selectionEnabled: !state.isAnalyzing && !state.isSubmitting,
-              canRemove: !state.isAnalyzing &&
-                  !state.isSubmitting &&
+              selectionEnabled: actionsEnabled,
+              canRemove: actionsEnabled &&
                   state.items[index].status != BatchImportItemStatus.submitted,
               onVideoSelected: onVideoSelected,
               onAudioSelected: onAudioSelected,
+              onRecoverAuthAndRetry: onRecoverAuthAndRetry,
               onRemove: onRemove,
             ),
           ),
@@ -433,6 +633,7 @@ class _BatchResultCard extends StatelessWidget {
     required this.canRemove,
     required this.onVideoSelected,
     required this.onAudioSelected,
+    required this.onRecoverAuthAndRetry,
     required this.onRemove,
   });
 
@@ -441,13 +642,24 @@ class _BatchResultCard extends StatelessWidget {
   final bool canRemove;
   final void Function(String url, VideoQuality quality) onVideoSelected;
   final void Function(String url, AudioOption option) onAudioSelected;
+  final void Function(String url, String platform) onRecoverAuthAndRetry;
   final ValueChanged<String> onRemove;
 
   @override
   Widget build(BuildContext context) {
     final metadata = item.metadata;
     if (metadata == null) {
-      return _BatchFailureCard(item: item, canRemove: canRemove, onRemove: onRemove);
+      return _BatchFailureCard(
+        item: item,
+        canRemove: canRemove,
+        onRecoverAuth: item.authRecoveryPlatform == null || !selectionEnabled
+            ? null
+            : () => onRecoverAuthAndRetry(
+                  item.url,
+                  item.authRecoveryPlatform!,
+                ),
+        onRemove: onRemove,
+      );
     }
 
     final totalFormats =
@@ -490,7 +702,7 @@ class _BatchResultCard extends StatelessWidget {
               spacing: AppSpacing.xs,
               runSpacing: AppSpacing.xs,
               children: [
-                MediaBadge(label: metadata.platform),
+                MediaBadge(label: formatPlatformDisplayName(metadata.platform)),
                 MediaBadge(
                   label: '$totalFormats formats',
                   tone: MediaBadgeTone.neutral,
@@ -520,30 +732,32 @@ class _BatchResultCard extends StatelessWidget {
               ),
             ],
             if (item.status == BatchImportItemStatus.ready) ...[
-              const SizedBox(height: AppSpacing.lg),
-              Text('Video', style: textTheme.labelMedium),
-              const SizedBox(height: AppSpacing.sm),
-              Wrap(
-                spacing: AppSpacing.sm,
-                runSpacing: AppSpacing.sm,
-                children: [
-                  for (final quality in metadata.videoQualities)
-                    MediaFormatChip(
-                      primaryLabel: quality.label,
-                      secondaryLabel: formatEstimatedFilesize(
-                        quality.estimatedFilesize,
+              if (metadata.videoQualities.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.lg),
+                Text('Video', style: textTheme.labelMedium),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.sm,
+                  children: [
+                    for (final quality in metadata.videoQualities)
+                      MediaFormatChip(
+                        primaryLabel: quality.label,
+                        secondaryLabel: null,
+                        isSelected: item.mediaType == MediaDownloadType.video &&
+                            item.selectedVideoQuality?.height == quality.height,
+                        enabled: selectionEnabled,
+                        onSelected: () => onVideoSelected(item.url, quality),
                       ),
-                      isSelected: item.mediaType == MediaDownloadType.video &&
-                          item.selectedVideoQuality?.height == quality.height,
-                      enabled: selectionEnabled,
-                      onSelected: () => onVideoSelected(item.url, quality),
-                    ),
-                ],
-              ),
+                  ],
+                ),
+              ],
               if (metadata.audioOptions.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.lg),
-                const Divider(),
-                const SizedBox(height: AppSpacing.lg),
+                if (metadata.videoQualities.isNotEmpty) ...[
+                  const Divider(),
+                  const SizedBox(height: AppSpacing.lg),
+                ],
                 Text('Audio', style: textTheme.labelMedium),
                 const SizedBox(height: AppSpacing.sm),
                 Wrap(
@@ -576,11 +790,13 @@ class _BatchFailureCard extends StatelessWidget {
     required this.item,
     required this.canRemove,
     required this.onRemove,
+    this.onRecoverAuth,
   });
 
   final BatchImportItem item;
   final bool canRemove;
   final ValueChanged<String> onRemove;
+  final VoidCallback? onRecoverAuth;
 
   @override
   Widget build(BuildContext context) {
@@ -621,6 +837,19 @@ class _BatchFailureCard extends StatelessWidget {
                       color: colorScheme.onSurfaceVariant,
                     ),
                   ),
+                  if (!isAnalyzing &&
+                      onRecoverAuth != null &&
+                      item.authRecoveryPlatform != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    FilledButton.icon(
+                      onPressed: onRecoverAuth,
+                      style: NexoraDialogButtonStyles.warning(context),
+                      icon: const Icon(Icons.key_rounded, size: 18),
+                      label: Text(
+                        'Import ${formatPlatformDisplayName(item.authRecoveryPlatform!)} Session',
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

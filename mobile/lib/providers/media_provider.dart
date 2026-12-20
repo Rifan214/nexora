@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,46 @@ import '../repositories/media_repository.dart';
 import 'active_downloads_provider.dart';
 import 'download_preferences_provider.dart';
 import 'history_provider.dart';
+
+@immutable
+class MediaAuthRecoveryHint {
+  const MediaAuthRecoveryHint({
+    required this.platform,
+    required this.isExpired,
+  });
+
+  final String platform;
+  final bool isExpired;
+}
+
+@immutable
+class MediaFailureDetails {
+  const MediaFailureDetails({
+    required this.category,
+    required this.title,
+    required this.message,
+    this.platform,
+    this.authenticated = false,
+    this.isWarning = false,
+    this.recoveryHint,
+  });
+
+  final String category;
+  final String title;
+  final String message;
+  final String? platform;
+  final bool authenticated;
+  final bool isWarning;
+  final MediaAuthRecoveryHint? recoveryHint;
+}
+
+final mediaAuthRecoveryProvider = StateProvider<MediaAuthRecoveryHint?>(
+  (_) => null,
+);
+
+final mediaFailureProvider = StateProvider<MediaFailureDetails?>(
+  (_) => null,
+);
 
 final mediaProvider = NotifierProvider<MediaController, MediaState>(
   MediaController.new,
@@ -59,14 +100,24 @@ class MediaController extends Notifier<MediaState> {
     final trimmedUrl = url.trim();
     final validationMessage = _validateUrl(trimmedUrl);
     if (validationMessage != null) {
+      ref.read(mediaAuthRecoveryProvider.notifier).state = null;
+      ref.read(mediaFailureProvider.notifier).state = MediaFailureDetails(
+        category: 'invalid_url',
+        title: 'Invalid URL',
+        message: validationMessage,
+      );
       state = MediaState.error(validationMessage);
       return;
     }
 
+    ref.read(mediaAuthRecoveryProvider.notifier).state = null;
+    ref.read(mediaFailureProvider.notifier).state = null;
     state = const MediaState.loading();
 
+    var wasAuthenticated = false;
     try {
       final authHeaders = buildAuthHeadersForUrl(ref, trimmedUrl);
+      wasAuthenticated = authHeaders != null && authHeaders.isNotEmpty;
       final metadata = await ref
           .read(mediaRepositoryProvider)
           .getMediaInfo(
@@ -86,6 +137,8 @@ class MediaController extends Notifier<MediaState> {
       final preferences = await _loadDownloadPreferences();
       final preferredSelection =
           resolvePreferredMediaSelection(metadata, preferences);
+      ref.read(mediaAuthRecoveryProvider.notifier).state = null;
+      ref.read(mediaFailureProvider.notifier).state = null;
       state = MediaState.success(
         metadata: metadata,
         selectedVideoQuality: preferredSelection?.videoQuality,
@@ -96,7 +149,13 @@ class MediaController extends Notifier<MediaState> {
           !identical(_metadataCancelToken, metadataCancelToken)) {
         return;
       }
-      state = const MediaState.error('Unable to retrieve media metadata.');
+      const fallbackMessage = 'Unable to retrieve media metadata.';
+      ref.read(mediaFailureProvider.notifier).state = const MediaFailureDetails(
+        category: 'platform_unavailable',
+        title: 'Platform Unavailable',
+        message: fallbackMessage,
+      );
+      state = const MediaState.error(fallbackMessage);
     } on ApiException catch (error) {
       if (!identical(_metadataCancelToken, metadataCancelToken)) {
         return;
@@ -105,13 +164,28 @@ class MediaController extends Notifier<MediaState> {
         ref,
         trimmedUrl,
         message: error.message,
+        errorCode: error.code,
+        actionHint: error.actionHint,
       );
+      final failure = _resolveMetadataFailure(
+        trimmedUrl,
+        error,
+        wasAuthenticated: wasAuthenticated,
+      );
+      ref.read(mediaAuthRecoveryProvider.notifier).state = failure.recoveryHint;
+      ref.read(mediaFailureProvider.notifier).state = failure;
       state = MediaState.error(error.message);
     } catch (_) {
       if (!identical(_metadataCancelToken, metadataCancelToken)) {
         return;
       }
-      state = const MediaState.error('Unable to retrieve media metadata.');
+      const fallbackMessage = 'Unable to retrieve media metadata.';
+      ref.read(mediaFailureProvider.notifier).state = const MediaFailureDetails(
+        category: 'platform_unavailable',
+        title: 'Platform Unavailable',
+        message: fallbackMessage,
+      );
+      state = const MediaState.error(fallbackMessage);
     } finally {
       if (identical(_metadataCancelToken, metadataCancelToken)) {
         _metadataCancelToken = null;
@@ -177,6 +251,7 @@ class MediaController extends Notifier<MediaState> {
     if (state is MediaLoading) {
       _metadataCancelToken?.cancel('Metadata retrieval cancelled.');
       _metadataCancelToken = null;
+      ref.read(mediaAuthRecoveryProvider.notifier).state = null;
       state = const MediaState.idle();
       return;
     }
@@ -358,7 +433,19 @@ class MediaController extends Notifier<MediaState> {
         ref,
         current.metadata.webpageUrl,
         message: error.message,
+        errorCode: error.code,
+        actionHint: error.actionHint,
       );
+      final downloadAuthHeaders =
+          buildAuthHeadersForUrl(ref, current.metadata.webpageUrl);
+      final failure = _resolveMetadataFailure(
+        current.metadata.webpageUrl,
+        error,
+        wasAuthenticated:
+            downloadAuthHeaders != null && downloadAuthHeaders.isNotEmpty,
+      );
+      ref.read(mediaAuthRecoveryProvider.notifier).state = failure.recoveryHint;
+      ref.read(mediaFailureProvider.notifier).state = failure;
       final latest = _successState;
       if (latest == null) {
         return;
@@ -646,6 +733,18 @@ class MediaController extends Notifier<MediaState> {
     final createdAt = DateTime.now();
     final title = download.metadata.title.trim();
     final thumbnailUrl = download.metadata.thumbnailUrl?.trim();
+    final uploader = download.metadata.uploader?.trim();
+    final platform = download.metadata.platform.trim();
+    final sourceUrl = download.metadata.webpageUrl.trim();
+    int? fileSizeBytes;
+    try {
+      final length = await File(savedFile.savedPath).length();
+      if (length > 0) {
+        fileSizeBytes = length;
+      }
+    } catch (_) {}
+    fileSizeBytes ??= download.selectedVideoQuality?.estimatedFilesize;
+
     final item = DownloadHistoryItem(
       id: '${createdAt.microsecondsSinceEpoch}-${savedFile.savedPath.hashCode}',
       title: title.isEmpty ? savedFile.filename : title,
@@ -656,6 +755,10 @@ class MediaController extends Notifier<MediaState> {
       localFilePath: savedFile.savedPath,
       createdAt: createdAt,
       durationSeconds: download.metadata.durationSeconds,
+      platform: platform.isEmpty ? null : platform,
+      uploader: uploader == null || uploader.isEmpty ? null : uploader,
+      sourceUrl: sourceUrl.isEmpty ? null : sourceUrl,
+      fileSizeBytes: fileSizeBytes,
     );
 
     try {
@@ -766,5 +869,124 @@ class MediaController extends Notifier<MediaState> {
     return null;
   }
 
+  MediaFailureDetails _resolveMetadataFailure(
+    String url,
+    ApiException error, {
+    required bool wasAuthenticated,
+  }) {
+    final platform = error.platform ?? detectAuthPlatformForUrl(url);
+    final isAuthPlatform = platform == 'twitter' ||
+        platform == 'tiktok' ||
+        platform == 'instagram';
+    final msg = error.message.toLowerCase();
+    final upperCode = (error.code ?? '').toUpperCase();
+    final isExpired = error.category == 'session_expired' ||
+        error.actionHint == 'reconnect_session' ||
+        upperCode == 'SESSION_EXPIRED' ||
+        upperCode == 'SESSION_INVALID' ||
+        upperCode == 'SESSION_NOT_FOUND' ||
+        msg.contains('expired') ||
+        msg.contains('session not found');
 
+    final effectiveAuthenticated =
+        !isExpired && (error.authenticated ?? wasAuthenticated);
+
+    final category = _resolveErrorCategory(
+      error: error,
+      upperCode: upperCode,
+      msg: msg,
+      platform: isAuthPlatform ? platform : null,
+      effectiveAuthenticated: effectiveAuthenticated,
+      isExpired: isExpired,
+    );
+
+    MediaAuthRecoveryHint? recoveryHint;
+    if (isAuthPlatform && platform != null) {
+      if (isExpired || category == 'session_expired') {
+        recoveryHint = MediaAuthRecoveryHint(platform: platform, isExpired: true);
+      } else if (!effectiveAuthenticated && category == 'auth_required') {
+        recoveryHint =
+            MediaAuthRecoveryHint(platform: platform, isExpired: false);
+      }
+    }
+
+    return MediaFailureDetails(
+      category: category,
+      title: _titleForCategory(category),
+      message: error.message,
+      platform: platform,
+      authenticated: effectiveAuthenticated,
+      isWarning: category == 'auth_required' ||
+          category == 'session_expired' ||
+          category == 'rate_limited',
+      recoveryHint: recoveryHint,
+    );
+  }
+
+  String _resolveErrorCategory({
+    required ApiException error,
+    required String upperCode,
+    required String msg,
+    required String? platform,
+    required bool effectiveAuthenticated,
+    required bool isExpired,
+  }) {
+    if (isExpired) {
+      return 'session_expired';
+    }
+    final backendCategory = error.category;
+    if (backendCategory != null && backendCategory.isNotEmpty) {
+      if (backendCategory == 'auth_required' && effectiveAuthenticated) {
+        return 'media_unavailable';
+      }
+      return backendCategory;
+    }
+    if (msg.contains('rate limit') ||
+        msg.contains('too many requests') ||
+        msg.contains('429')) {
+      return 'rate_limited';
+    }
+    if (upperCode.startsWith('INVALID_') ||
+        upperCode == 'UNSUPPORTED_URL' ||
+        upperCode == 'UNSUPPORTED_PLATFORM') {
+      return 'invalid_url';
+    }
+    if (upperCode.endsWith('UNSUPPORTED_MEDIA') ||
+        upperCode == 'NO_FORMATS' ||
+        msg.contains('no playable') ||
+        msg.contains('no formats')) {
+      return 'unsupported_media';
+    }
+    if (!effectiveAuthenticated &&
+        platform != null &&
+        (error.supportsSessionRecovery ||
+            msg.contains('login') ||
+            msg.contains('restricted') ||
+            msg.contains('require') ||
+            msg.contains('unavailable') ||
+            msg.contains('session') ||
+            msg.contains('cookie'))) {
+      return 'auth_required';
+    }
+    if (upperCode.endsWith('EXTRACTION_UNAVAILABLE') ||
+        upperCode == 'YTDLP_EXTRACTION_ERROR' ||
+        msg.contains('timed out') ||
+        msg.contains('unreachable') ||
+        msg.contains('network')) {
+      return 'platform_unavailable';
+    }
+    return 'media_unavailable';
+  }
+
+  String _titleForCategory(String category) {
+    return switch (category) {
+      'auth_required' => 'Authentication Required',
+      'session_expired' => 'Session Expired',
+      'rate_limited' => 'Rate Limited',
+      'invalid_url' => 'Invalid URL',
+      'unsupported_media' => 'Unsupported Media',
+      'platform_unavailable' => 'Platform Unavailable',
+      _ => 'Media Unavailable',
+    };
+  }
 }

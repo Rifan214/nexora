@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/network/api_exception.dart';
 import '../core/network/platform_auth_headers.dart';
 import '../models/batch_import.dart';
+import '../models/download_preferences.dart';
 import '../models/media_download_type.dart';
 import '../models/media_metadata.dart';
 import '../repositories/media_repository.dart';
 import 'active_downloads_provider.dart';
+import 'download_preferences_provider.dart';
 
 final batchImportProvider =
     NotifierProvider<BatchImportController, BatchImportState>(
@@ -51,6 +53,8 @@ class BatchImportController extends Notifier<BatchImportState> {
       isAnalyzing: true,
     );
 
+    final preferences = await _loadDownloadPreferences();
+
     for (var index = 0; index < urls.length; index++) {
       final url = urls[index];
       _updateItem(
@@ -65,12 +69,18 @@ class BatchImportController extends Notifier<BatchImportState> {
               url,
               headers: authHeaders,
             );
+        final preferred = resolvePreferredMediaSelection(metadata, preferences);
         _updateItem(
           url,
-          (item) => item.copyWith(
-            status: BatchImportItemStatus.ready,
+          (item) => _applyPreferredSelection(
+            item.copyWith(
+              status: BatchImportItemStatus.ready,
+              metadata: metadata,
+              error: null,
+              authRecoveryPlatform: null,
+            ),
             metadata: metadata,
-            error: null,
+            preferred: preferred,
           ),
         );
         state = state.copyWith(currentTitle: metadata.title);
@@ -79,12 +89,15 @@ class BatchImportController extends Notifier<BatchImportState> {
           ref,
           url,
           message: error.message,
+          errorCode: error.code,
+          actionHint: error.actionHint,
         );
         _updateItem(
           url,
           (item) => item.copyWith(
             status: BatchImportItemStatus.analysisFailed,
             error: error.message,
+            authRecoveryPlatform: _resolveBatchAuthRecoveryPlatform(url, error),
           ),
         );
       } catch (_) {
@@ -93,6 +106,7 @@ class BatchImportController extends Notifier<BatchImportState> {
           (item) => item.copyWith(
             status: BatchImportItemStatus.analysisFailed,
             error: 'Failed to analyze this URL.',
+            authRecoveryPlatform: null,
           ),
         );
       } finally {
@@ -105,6 +119,122 @@ class BatchImportController extends Notifier<BatchImportState> {
       currentUrl: null,
       currentTitle: null,
     );
+  }
+
+  void applyBestVideoToAll() {
+    if (state.isAnalyzing || state.isSubmitting) {
+      return;
+    }
+
+    const bestPref = DownloadPreferences(
+      videoQuality: VideoQualityPreference.bestAvailable,
+    );
+    state = state.copyWith(
+      items: [
+        for (final item in state.items)
+          if (item.status == BatchImportItemStatus.ready &&
+              item.metadata != null &&
+              item.metadata!.videoQualities.isNotEmpty)
+            _applyPreferredSelection(
+              item,
+              metadata: item.metadata!,
+              preferred:
+                  resolvePreferredMediaSelection(item.metadata!, bestPref),
+            )
+          else
+            item,
+      ],
+    );
+  }
+
+  void applyAudioToAll() {
+    if (state.isAnalyzing || state.isSubmitting) {
+      return;
+    }
+
+    const audioPref = DownloadPreferences(
+      videoQuality: VideoQualityPreference.askEveryTime,
+      audio: AudioPreference.mp3,
+    );
+    state = state.copyWith(
+      items: [
+        for (final item in state.items)
+          if (item.status == BatchImportItemStatus.ready &&
+              item.metadata != null &&
+              item.metadata!.audioOptions.isNotEmpty)
+            _applyPreferredSelection(
+              item,
+              metadata: item.metadata!,
+              preferred:
+                  resolvePreferredMediaSelection(item.metadata!, audioPref),
+            )
+          else
+            item,
+      ],
+    );
+  }
+
+  Future<void> retryItemAnalysis(String url) async {
+    if (state.isAnalyzing || state.isSubmitting) {
+      return;
+    }
+
+    final preferences = await _loadDownloadPreferences();
+    _updateItem(
+      url,
+      (item) => item.copyWith(
+        status: BatchImportItemStatus.analyzing,
+        error: null,
+        authRecoveryPlatform: null,
+      ),
+    );
+
+    try {
+      final authHeaders = buildAuthHeadersForUrl(ref, url);
+      final metadata = await ref.read(mediaRepositoryProvider).getMediaInfo(
+            url,
+            headers: authHeaders,
+          );
+      final preferred = resolvePreferredMediaSelection(metadata, preferences);
+      _updateItem(
+        url,
+        (item) => _applyPreferredSelection(
+          item.copyWith(
+            status: BatchImportItemStatus.ready,
+            metadata: metadata,
+            error: null,
+            authRecoveryPlatform: null,
+          ),
+          metadata: metadata,
+          preferred: preferred,
+        ),
+      );
+    } on ApiException catch (error) {
+      await handleSessionInvalidationForUrl(
+        ref,
+        url,
+        message: error.message,
+        errorCode: error.code,
+        actionHint: error.actionHint,
+      );
+      _updateItem(
+        url,
+        (item) => item.copyWith(
+          status: BatchImportItemStatus.analysisFailed,
+          error: error.message,
+          authRecoveryPlatform: _resolveBatchAuthRecoveryPlatform(url, error),
+        ),
+      );
+    } catch (_) {
+      _updateItem(
+        url,
+        (item) => item.copyWith(
+          status: BatchImportItemStatus.analysisFailed,
+          error: 'Failed to analyze this URL.',
+          authRecoveryPlatform: null,
+        ),
+      );
+    }
   }
 
   void selectVideoQuality(String url, VideoQuality quality) {
@@ -222,6 +352,8 @@ class BatchImportController extends Notifier<BatchImportState> {
           ref,
           item.url,
           message: error.message,
+          errorCode: error.code,
+          actionHint: error.actionHint,
         );
         _updateItem(
           item.url,
@@ -250,6 +382,72 @@ class BatchImportController extends Notifier<BatchImportState> {
       return;
     }
     state = completedState;
+  }
+
+  Future<DownloadPreferences> _loadDownloadPreferences() async {
+    try {
+      return await ref.read(downloadPreferencesProvider.future);
+    } catch (_) {
+      return const DownloadPreferences();
+    }
+  }
+
+  BatchImportItem _applyPreferredSelection(
+    BatchImportItem item, {
+    required MediaMetadata metadata,
+    required PreferredMediaSelection? preferred,
+  }) {
+    if (preferred == null) {
+      return item;
+    }
+
+    if (preferred.mediaType == MediaDownloadType.video &&
+        preferred.videoQuality != null) {
+      return item.copyWith(
+        mediaType: MediaDownloadType.video,
+        selectedVideoQuality: preferred.videoQuality,
+        selectedAudioOptionLabel: null,
+      );
+    }
+
+    if (preferred.mediaType == MediaDownloadType.audio &&
+        metadata.audioOptions.isNotEmpty) {
+      String? audioLabel;
+      for (final option in metadata.audioOptions) {
+        if (option.label.trim().toLowerCase() == 'mp3') {
+          audioLabel = option.label;
+          break;
+        }
+      }
+      audioLabel ??= metadata.audioOptions.first.label;
+      return item.copyWith(
+        mediaType: MediaDownloadType.audio,
+        selectedVideoQuality: null,
+        selectedAudioOptionLabel: audioLabel,
+      );
+    }
+
+    return item;
+  }
+
+  String? _resolveBatchAuthRecoveryPlatform(String url, ApiException error) {
+    final platform = error.platform ?? detectAuthPlatformForUrl(url);
+    if (platform == null ||
+        (platform != 'twitter' &&
+            platform != 'tiktok' &&
+            platform != 'instagram')) {
+      return null;
+    }
+    final msg = error.message.toLowerCase();
+    final isRecoverable = error.supportsSessionRecovery ||
+        msg.contains('expired') ||
+        msg.contains('invalid') ||
+        msg.contains('login') ||
+        msg.contains('restricted') ||
+        msg.contains('require') ||
+        msg.contains('unavailable') ||
+        msg.contains('session');
+    return isRecoverable ? platform : null;
   }
 
   void _updateItem(

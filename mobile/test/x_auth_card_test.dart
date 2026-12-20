@@ -57,10 +57,11 @@ void main() {
 
       expect(find.text('X Account'), findsOneWidget);
       expect(find.text('Guest / Not Connected'), findsOneWidget);
-      expect(find.text('Connect X Account'), findsOneWidget);
-      expect(find.byIcon(Icons.login_rounded), findsOneWidget);
-      expect(find.text('Import Browser Session'), findsOneWidget);
+      expect(find.text('Import X Session'), findsOneWidget);
       expect(find.byIcon(Icons.key_rounded), findsOneWidget);
+      expect(find.text('Connect X Account'), findsNothing);
+      expect(find.byIcon(Icons.login_rounded), findsNothing);
+      expect(find.text('Import Browser Session'), findsNothing);
 
       // Security check: no credentials or raw tokens displayed
       expect(find.textContaining('session_id'), findsNothing);
@@ -79,7 +80,7 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
       // Buttons are disabled/hidden during authentication
-      expect(find.text('Connect X Account'), findsNothing);
+      expect(find.text('Import X Session'), findsNothing);
       expect(find.text('Disconnect'), findsNothing);
     });
 
@@ -146,10 +147,9 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Session Expired'), findsOneWidget);
-      expect(find.text('Reconnect X Account'), findsOneWidget);
+      expect(find.text('Reconnect X Session'), findsOneWidget);
       expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
-      expect(find.text('Import Browser Session'), findsOneWidget);
-      expect(find.byIcon(Icons.key_rounded), findsOneWidget);
+      expect(find.text('Reconnect X Account'), findsNothing);
 
       // Security check: no credential leaks
       expect(find.textContaining('auth_token'), findsNothing);

@@ -65,7 +65,7 @@ class _PreferencesContent extends StatelessWidget {
       padding: AppSpacing.pageHorizontal,
       children: [
         const SizedBox(height: AppSpacing.lg),
-        Text('Video default quality', style: textTheme.titleLarge),
+        Text('Video default quality', style: textTheme.titleMedium),
         const SizedBox(height: AppSpacing.xxs),
         Text(
           'Preferred video quality used when available.',
@@ -97,7 +97,7 @@ class _PreferencesContent extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.xxl),
-        Text('Audio default', style: textTheme.titleLarge),
+        Text('Audio default', style: textTheme.titleMedium),
         const SizedBox(height: AppSpacing.xxs),
         Text(
           'Preferred audio format used when no video quality is configured.',
