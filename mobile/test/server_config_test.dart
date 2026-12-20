@@ -305,7 +305,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Development Server'), findsOneWidget);
+      expect(find.text('Backend Server'), findsOneWidget);
       expect(find.text('Current Active Server'), findsOneWidget);
       expect(find.text('Server Address'), findsOneWidget);
       expect(find.text('Port'), findsOneWidget);

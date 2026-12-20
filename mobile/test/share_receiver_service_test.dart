@@ -10,8 +10,8 @@ import 'package:nexora/services/share_receiver_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const methodChannelName = 'com.example.nexora/share_receiver';
-  const eventChannelName = 'com.example.nexora/share_receiver_events';
+  const methodChannelName = 'io.github.rifan214.nexora/share_receiver';
+  const eventChannelName = 'io.github.rifan214.nexora/share_receiver_events';
 
   late List<MethodCall> methodLog;
   String? mockInitialText;

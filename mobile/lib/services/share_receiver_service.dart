@@ -9,8 +9,8 @@ final shareReceiverServiceProvider = Provider<ShareReceiverService>((ref) {
 
 class ShareReceiverService {
   const ShareReceiverService({
-    MethodChannel methodChannel = const MethodChannel('com.example.nexora/share_receiver'),
-    EventChannel eventChannel = const EventChannel('com.example.nexora/share_receiver_events'),
+    MethodChannel methodChannel = const MethodChannel('io.github.rifan214.nexora/share_receiver'),
+    EventChannel eventChannel = const EventChannel('io.github.rifan214.nexora/share_receiver_events'),
   })  : _methodChannel = methodChannel,
         _eventChannel = eventChannel;
 

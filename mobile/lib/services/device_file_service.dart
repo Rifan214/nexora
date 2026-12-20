@@ -17,7 +17,7 @@ class DeviceFileService {
   const DeviceFileService();
 
   static const _publicStorageChannel = MethodChannel(
-    'com.example.nexora/public_storage',
+    'io.github.rifan214.nexora/public_storage',
   );
 
   Future<Directory> prepareTemporaryDownloadDirectory() async {
