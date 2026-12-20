@@ -1,4 +1,4 @@
-package com.example.nexora
+package io.github.rifan214.nexora
 
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
@@ -236,8 +236,8 @@ class MainActivity : FlutterActivity() {
     }
 
     companion object {
-        private const val PUBLIC_STORAGE_CHANNEL = "com.example.nexora/public_storage"
-        private const val SHARE_RECEIVER_CHANNEL = "com.example.nexora/share_receiver"
-        private const val SHARE_RECEIVER_EVENTS = "com.example.nexora/share_receiver_events"
+        private const val PUBLIC_STORAGE_CHANNEL = "io.github.rifan214.nexora/public_storage"
+        private const val SHARE_RECEIVER_CHANNEL = "io.github.rifan214.nexora/share_receiver"
+        private const val SHARE_RECEIVER_EVENTS = "io.github.rifan214.nexora/share_receiver_events"
     }
 }

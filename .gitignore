@@ -87,6 +87,9 @@ mobile/android/.gradle/
 mobile/android/app/debug/
 mobile/android/app/profile/
 mobile/android/app/release/
+mobile/android/key.properties
+*.jks
+*.keystore
 
 # ==========================================================
 # IDE

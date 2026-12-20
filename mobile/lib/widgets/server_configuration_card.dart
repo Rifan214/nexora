@@ -209,12 +209,12 @@ class _ServerConfigurationCardState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Development Server',
+                        'Backend Server',
                         style: textTheme.titleMedium,
                       ),
                       const SizedBox(height: AppSpacing.xxs),
                       Text(
-                        'Configure backend IP for local testing without rebuilding.',
+                        'Configure your self-hosted backend server IP and port.',
                         style: textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurfaceVariant,
                         ),
